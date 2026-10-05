@@ -36,9 +36,9 @@ PrintSafe remains a **secure print-transfer system** (QR → temp session → no
 
 ### P0 — Critical
 
-| ID | Issue | File | MVP Blocker |
-|---|---|---|---|
-| P0-1 | Socket.IO `join` is unauthenticated; any client can join any `shop:{id}` room and receive job events (filename, status, session_id) | `backend/src/socket/socket.js` | **YES** |
+| ID | Issue | File | MVP Blocker | Status |
+|---|---|---|---|---|
+| P0-1 | Socket.IO `join` was unauthenticated; any client could join any `shop:{id}` room and receive job events | `backend/src/socket/socket.js` | **YES** | **FIXED** (Phase 1) — JWT handshake, DB-derived `shop_id`, own-room join only, no global emit |
 
 ### P1 — High
 
@@ -47,7 +47,7 @@ PrintSafe remains a **secure print-transfer system** (QR → temp session → no
 | P1-1 | Upload checks `expires_at` only, not `session.status === 'ACTIVE'`; closed sessions with future TTL still accept uploads | `backend/src/modules/jobs/jobs.service.js` | **YES** |
 | P1-2 | `JWT_SECRET` falls back to known default; no production startup guard | `backend/src/config/env.js` | YES for shared/prod |
 | P1-3 | CORS `origin: true` + credentials reflects any origin; Socket.IO `origin: "*"` | `backend/src/app.js`, `socket.js` | YES for beta/prod |
-| P1-4 | Socket events broadcast globally if `shopId` resolves null (`io.emit`) | `backend/src/socket/jobSocket.js` | **YES** |
+| P1-4 | ~~Socket events broadcast globally if `shopId` resolves null (`io.emit`)~~ | `backend/src/socket/jobSocket.js` | ~~**YES**~~ **FIXED** (Phase 1) |
 | P1-5 | No rate limit on login or public session/job reads | auth/session/jobs routes | NO (beta) |
 | P1-6 | Orphan-file reconcile runs only at process startup, not periodically | `server.js` vs `cleanup.worker.js` | Soft for MVP |
 
@@ -110,14 +110,23 @@ PrintSafe remains a **secure print-transfer system** (QR → temp session → no
 
 ---
 
-## Recommended Next Actions (Not Done Here)
+## Recommended Next Actions
 
-1. Authenticate Socket.IO join; scope rooms to `operator.shop_id`.
+1. ~~Authenticate Socket.IO join; scope rooms to `operator.shop_id`.~~ **Done (Phase 1)**
 2. Reject uploads when `session.status !== 'ACTIVE'`.
-3. Remove global `io.emit` fallback; drop events with null shopId.
+3. ~~Remove global `io.emit` fallback; drop events with null shopId.~~ **Done (Phase 1)**
 4. Production guard for `JWT_SECRET`; allowlist CORS origins.
 5. Strip `storage_key` from public job/session responses.
-6. Add integration tests for the above.
+6. Add integration tests for remaining P1 items (upload session status, CORS).
+
+### Phase 1 Socket Isolation (Implemented)
+
+- Handshake: JWT from `auth.token` or `Authorization: Bearer`; invalid token → connection rejected.
+- Missing token → anonymous socket; cannot join any shop room.
+- `shop_id` loaded from operators table via JWT `sub` — never trusted from client join payload.
+- Auto-join only `shop:{operator.shop_id}`; foreign `join` → `join:error`.
+- `emitToShop` requires shopId; null → drop event (no `io.emit`).
+- Tests: `backend/tests/socketIsolation.test.js` (10 cases).
 
 ---
 

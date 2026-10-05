@@ -1,23 +1,39 @@
-const { getIo } = require("./socket");
+const { getIo, buildShopRoom } = require("./socket");
 const SOCKET_EVENTS = require("./socketEvents");
 const logger = require("../utils/logger");
 const pool = require("../config/db");
 
+/**
+ * Emit a job event to a single shop room only.
+ * Never broadcasts globally — missing shopId drops the event.
+ */
 const emitToShop = (shopId, event, payload) => {
+  if (!shopId) {
+    logger.error(
+      {
+        event,
+        jobId: payload?.job?.id,
+        sessionId: payload?.job?.session_id,
+      },
+      "Skipped socket emit: missing shopId (global broadcast disabled)"
+    );
+    return false;
+  }
+
   const io = getIo();
 
-  logger.info({
-    event,
-    shopId,
-    jobId: payload?.job?.id,
-    sessionId: payload?.job?.session_id,
-  }, "Socket event emitted");
+  logger.info(
+    {
+      event,
+      shopId,
+      jobId: payload?.job?.id,
+      sessionId: payload?.job?.session_id,
+    },
+    "Socket event emitted"
+  );
 
-  if (shopId) {
-    io.to("shop:" + shopId).emit(event, payload);
-  } else {
-    io.emit(event, payload);
-  }
+  io.to(buildShopRoom(shopId)).emit(event, payload);
+  return true;
 };
 
 const resolveShopId = async (job) => {
@@ -55,6 +71,7 @@ const emitJobFailed = (job) => {
 };
 
 module.exports = {
+  emitToShop,
   emitJobCreated,
   emitJobPrinting,
   emitJobPrinted,

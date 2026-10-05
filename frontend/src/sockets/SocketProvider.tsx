@@ -9,8 +9,12 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return io(wsUrl, {
       autoConnect: true,
       withCredentials: true,
-      reconnectionAttempts: 5,
+      reconnectionAttempts: 10,
       reconnectionDelay: 1000,
+      // Read token on every (re)connect so login/logout is picked up.
+      auth: (cb) => {
+        cb({ token: localStorage.getItem("printsafe_token") });
+      },
     });
   });
   const [status, setStatus] = useState<ConnectionStatus>(() =>
@@ -21,9 +25,15 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const handleConnect = () => setStatus("connected");
     const handleDisconnect = () => setStatus("disconnected");
     const handleReconnectAttempt = () => setStatus("reconnecting");
+    const handleConnectError = (err: Error) => {
+      // Auth failures surface as disconnect; keep UI in offline state.
+      console.warn("Socket connection error:", err.message);
+      setStatus("disconnected");
+    };
 
     socket.on("connect", handleConnect);
     socket.on("disconnect", handleDisconnect);
+    socket.on("connect_error", handleConnectError);
     socket.io.on("reconnect_attempt", handleReconnectAttempt);
     socket.io.on("reconnect_error", handleDisconnect);
     socket.io.on("reconnect_failed", handleDisconnect);
@@ -31,6 +41,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       socket.off("connect", handleConnect);
       socket.off("disconnect", handleDisconnect);
+      socket.off("connect_error", handleConnectError);
       socket.io.off("reconnect_attempt", handleReconnectAttempt);
       socket.io.off("reconnect_error", handleDisconnect);
       socket.io.off("reconnect_failed", handleDisconnect);
@@ -40,6 +51,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const joinShop = (shopId: string) => {
     if (socket && shopId) {
+      // Server validates this against the JWT shop_id; mismatch is rejected.
       socket.emit("join", shopId);
     }
   };
