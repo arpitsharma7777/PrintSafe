@@ -2,5 +2,12 @@ context/
 backend/uploads/
 node_modules/
 .env
+frontend/.env
+backend/.env
 *.log
+dist/
+large_test.pdf
+temp_valid_dummy.pdf
+abc-digital-prints-qr.png
+artifact_link/
 

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SocketProvider } from "./sockets/SocketProvider";
-import { QueuePage } from "./pages/QueuePage";
+import { RouterProvider } from "react-router-dom";
+import { router } from "./router";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -15,7 +16,7 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <SocketProvider>
-        <QueuePage />
+        <RouterProvider router={router} />
       </SocketProvider>
     </QueryClientProvider>
   );

@@ -104,8 +104,28 @@ const jobRateLimiter = rateLimit({
   },
 });
 
+/**
+ * Rate limiter for printer list querying (GET /api/printers)
+ */
+const printerRateLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 15, // limit each IP to 15 requests per minute
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: new ResilientRedisStore({
+    prefix: "printsafe:v1:rl:printer:",
+  }),
+  handler: (req, res, next, options) => {
+    return res.status(options.statusCode).json({
+      success: false,
+      message: "Too many printer queries from this IP. Please try again later.",
+    });
+  },
+});
+
 module.exports = {
   sessionRateLimiter,
   jobRateLimiter,
+  printerRateLimiter,
   ResilientRedisStore,
 };

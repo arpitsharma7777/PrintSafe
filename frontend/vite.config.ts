@@ -2,12 +2,28 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
-// https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+    },
+  },
+  server: {
+    proxy: {
+      '/api': {
+        target: process.env.VITE_API_PROXY || 'http://localhost:5000',
+        changeOrigin: true,
+      },
+      // Must be regex: bare '/s' also matches '/src/...' and breaks Vite assets
+      '^/s/': {
+        target: process.env.VITE_API_PROXY || 'http://localhost:5000',
+        changeOrigin: true,
+      },
+      '/socket.io': {
+        target: process.env.VITE_API_PROXY || 'http://localhost:5000',
+        ws: true,
+      },
     },
   },
 })

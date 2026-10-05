@@ -1,58 +1,103 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../../lib/apiClient";
-import type { Job, ApiResponse } from "../../../types";
+import { normalizeJob } from "../../../lib/normalizeJob";
+import type { ApiResponse, Job, RawJob } from "../../../types";
 
-interface RawJob {
-  id: string;
-  session_id: string;
-  original_filename: string;
-  storage_key: string;
-  mime_type: string;
-  file_size_bytes: string | number;
-  status: string;
-  page_count?: number;
-  created_at: string;
-  updated_at?: string;
+export interface HistoryJobRow extends Job {
+  printed_at?: string | null;
+  deleted_at?: string | null;
+  failed_at?: string | null;
 }
 
-/**
- * Normalizes raw backend job data to match the frontend Job schema.
- */
-const normalizeJob = (rawJob: RawJob): Job => {
-  return {
-    id: rawJob.id,
-    session_id: rawJob.session_id,
-    file_name: rawJob.original_filename,
-    storage_key: rawJob.storage_key,
-    file_size: Number(rawJob.file_size_bytes),
-    page_count: typeof rawJob.page_count === "number" ? rawJob.page_count : 1,
-    status: rawJob.status as Job["status"], // Cast status to match expected frontend JobStatus type
-    created_at: rawJob.created_at,
-    updated_at: rawJob.updated_at || rawJob.created_at,
-  };
-};
-
-/**
- * Query hook to fetch active print jobs.
- */
-export const useJobs = () => {
+export const useJobs = (shopId: string | undefined) => {
   return useQuery<Job[]>({
-    queryKey: ["jobs"],
+    queryKey: ["jobs", shopId],
     queryFn: async () => {
-      const response = await apiClient.get<ApiResponse<{ jobs: RawJob[] }>>("/jobs");
+      const response = await apiClient.get<ApiResponse<{ jobs: RawJob[] }>>(
+        "/jobs",
+        shopId ? { params: { shopId } } : undefined
+      );
       return response.data.data.jobs.map(normalizeJob);
     },
+    enabled: !!shopId,
   });
 };
 
-/**
- * Mutation hook to mark a job as printed (completed).
- */
+export const useJobsBySession = (sessionId: string | undefined) => {
+  return useQuery<Job[]>({
+    queryKey: ["jobs", "session", sessionId],
+    queryFn: async () => {
+      const response = await apiClient.get<ApiResponse<{ jobs: RawJob[] }>>(
+        `/jobs/session/${sessionId}`
+      );
+      return response.data.data.jobs.map(normalizeJob);
+    },
+    enabled: !!sessionId,
+  });
+};
+
+export interface HistoryFilters {
+  status?: string;
+  from?: string;
+  to?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export const useJobHistory = (shopId: string | undefined, filters: HistoryFilters = {}) => {
+  return useQuery<{
+    jobs: HistoryJobRow[];
+    pagination: { page: number; limit: number; total: number; totalPages: number };
+  }>({
+    queryKey: ["jobs", "history", shopId, filters],
+    queryFn: async () => {
+      const response = await apiClient.get<
+        ApiResponse<{
+          jobs: RawJob[];
+          pagination: { page: number; limit: number; total: number; totalPages: number };
+        }>
+      >("/jobs/history", {
+        params: {
+          status: filters.status,
+          from: filters.from,
+          to: filters.to,
+          search: filters.search,
+          page: filters.page || 1,
+          limit: filters.limit || 20,
+        },
+      });
+      const data = response.data.data;
+      return {
+        jobs: data.jobs.map((job) => ({
+          ...normalizeJob(job),
+          printed_at: job.printed_at,
+          deleted_at: job.deleted_at,
+          failed_at: job.failed_at,
+        })) as HistoryJobRow[],
+        pagination: data.pagination,
+      };
+    },
+    enabled: !!shopId,
+  });
+};
+
+export interface PrintJobInput {
+  jobId: string;
+  printerName: string;
+  copies?: number;
+  pageRange?: string;
+}
+
 export const usePrintJob = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (jobId: string) => {
-      const response = await apiClient.patch<ApiResponse<{ job: RawJob }>>(`/jobs/${jobId}/print`);
+    mutationFn: async ({ jobId, printerName, copies = 1, pageRange = "all" }: PrintJobInput) => {
+      const response = await apiClient.patch<ApiResponse<{ job: RawJob }>>(`/jobs/${jobId}/print`, {
+        printerName,
+        copies,
+        pageRange,
+      });
       return normalizeJob(response.data.data.job);
     },
     onSuccess: () => {
@@ -61,18 +106,50 @@ export const usePrintJob = () => {
   });
 };
 
-/**
- * Mutation hook to delete/erase a job and its file.
- */
+export interface DiscoveredPrinter {
+  name: string;
+  status: string;
+}
+
+export const usePrinters = () => {
+  return useQuery<DiscoveredPrinter[]>({
+    queryKey: ["printers"],
+    queryFn: async () => {
+      const response = await apiClient.get<ApiResponse<{ printers: DiscoveredPrinter[] }>>(
+        "/printers"
+      );
+      return response.data.data.printers;
+    },
+    refetchInterval: 30000,
+    refetchOnWindowFocus: true,
+  });
+};
+
 export const useDeleteJob = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (jobId: string) => {
-      const response = await apiClient.patch<ApiResponse<{ job: RawJob }>>(`/jobs/${jobId}/delete`);
+      const response = await apiClient.patch<ApiResponse<{ job: RawJob }>>(
+        `/jobs/${jobId}/delete`
+      );
       return normalizeJob(response.data.data.job);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["jobs"] });
     },
+  });
+};
+
+export const useJob = (jobId: string | undefined) => {
+  return useQuery<Job>({
+    queryKey: ["job", jobId],
+    queryFn: async () => {
+      if (!jobId) throw new Error("Job ID is required");
+      const response = await apiClient.get<ApiResponse<{ job: RawJob }>>(`/jobs/${jobId}`);
+      return normalizeJob(response.data.data.job);
+    },
+    enabled: !!jobId,
+    refetchInterval: 30000,
+    refetchOnWindowFocus: true,
   });
 };

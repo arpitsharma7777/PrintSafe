@@ -165,7 +165,7 @@ const reconcileOrphanFiles = async (options = {}) => {
     } else if (!jobStatus) {
       isOrphan = true;
       reason = "Job not found in database for this file";
-    } else if (jobStatus === "DELETED" || jobStatus === "FAILED") {
+    } else if (jobStatus === "DELETED") {
       isOrphan = true;
       reason = `Job status is ${jobStatus}`;
     }

@@ -1,22 +1,301 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { Document, Page, pdfjs } from "react-pdf";
 import { useUiStore } from "../../../store/uiStore";
 import type { Job } from "../../../types";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "../../../components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
 import { Button } from "../../../components/ui/button";
-import { FileText, Calendar, HardDrive, Printer, Trash2 } from "lucide-react";
+import { ZoomIn, ZoomOut, Maximize2, Trash2 } from "lucide-react";
+import "react-pdf/dist/Page/TextLayer.css";
+import "react-pdf/dist/Page/AnnotationLayer.css";
+
+pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+  "pdfjs-dist/build/pdf.worker.min.mjs",
+  import.meta.url
+).toString();
 
 interface PdfPreviewDialogProps {
   jobs: Job[];
-  onPrint: (jobId: string) => void;
+  onPrint: (jobId: string, options?: { copies?: number; pageRange?: string }) => void;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
+  onPrintOptionsChange?: (options: { copies: number; pageRange: string }) => void;
 }
+
+const PreviewBody: React.FC<{
+  job: Job;
+  onPrint: (jobId: string, options?: { copies?: number; pageRange?: string }) => void;
+  onDelete: (jobId: string) => void;
+  isActionLoading: boolean;
+  onPrintOptionsChange?: (options: { copies: number; pageRange: string }) => void;
+  onClose: () => void;
+}> = ({ job, onPrint, onDelete, isActionLoading, onPrintOptionsChange, onClose }) => {
+  const [copies, setCopies] = useState(1);
+  const [pageRange, setPageRange] = useState("all");
+  const [customRange, setCustomRange] = useState("");
+  const [scale, setScale] = useState(1);
+  const [pageNum, setPageNum] = useState(1);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [numPages, setNumPages] = useState<number>(1);
+
+  useEffect(() => {
+    let revoked: string | null = null;
+
+    const load = async () => {
+      try {
+        const token = localStorage.getItem("printsafe_token");
+        const base = import.meta.env.VITE_API_URL || "/api";
+        const response = await fetch(`${base}/jobs/${job.id}/preview`, {
+          credentials: "include",
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!response.ok) {
+          throw new Error("Preview unavailable");
+        }
+        const blob = await response.blob();
+        revoked = URL.createObjectURL(blob);
+        setPreviewUrl(revoked);
+        setPreviewError(null);
+      } catch (err) {
+        setPreviewError(
+          err instanceof Error ? err.message : "Preview unavailable for this job."
+        );
+        setPreviewUrl(null);
+      }
+    };
+
+    load();
+
+    return () => {
+      if (revoked) URL.revokeObjectURL(revoked);
+    };
+  }, [job.id]);
+
+  const fileSizeMb = (job.file_size / (1024 * 1024)).toFixed(1);
+  const pageCount = job.page_count ?? numPages ?? 1;
+
+  const handlePrintConfirm = () => {
+    let range = pageRange;
+    if (pageRange === "custom") {
+      range = customRange.trim() || "all";
+    } else if (pageRange === "current") {
+      range = String(pageNum);
+    }
+
+    onPrintOptionsChange?.({ copies, pageRange: range });
+    onPrint(job.id, { copies, pageRange: range });
+    onClose();
+  };
+
+  const handleDeleteClick = () => {
+    onDelete(job.id);
+    onClose();
+  };
+
+  return (
+    <>
+      <DialogHeader className="p-5 border-b flex flex-row items-center justify-between">
+        <div className="space-y-0.5">
+          <DialogTitle className="text-base font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide">
+            Preview Document
+          </DialogTitle>
+          <p className="text-[10px] text-slate-400 font-medium truncate max-w-[280px]">
+            {job.file_name}
+          </p>
+        </div>
+      </DialogHeader>
+
+      <div className="grid md:grid-cols-5 p-6 gap-6">
+        <div className="md:col-span-3 flex flex-col items-center justify-center border border-dashed rounded-xl bg-slate-50 dark:bg-slate-950/20 p-4 min-h-[320px] relative">
+          <div className="absolute top-3 left-3 right-3 flex items-center justify-between text-[10px] text-slate-400 font-bold bg-white/80 dark:bg-slate-900/80 backdrop-blur px-3 py-1.5 rounded-lg border shadow-sm z-10">
+            <span className="truncate max-w-[120px]">{job.file_name.substring(0, 15)}...</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setScale((s) => Math.max(0.5, Number((s - 0.1).toFixed(2))))}
+                className="hover:text-slate-700 dark:hover:text-slate-200"
+                aria-label="Zoom out"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <span className="font-mono">{Math.round(scale * 100)}%</span>
+              <button
+                type="button"
+                onClick={() => setScale((s) => Math.min(2, Number((s + 0.1).toFixed(2))))}
+                className="hover:text-slate-700 dark:hover:text-slate-200"
+                aria-label="Zoom in"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setScale(1)}
+                className="hover:text-slate-700 dark:hover:text-slate-200 pl-1.5 border-l"
+                aria-label="Reset zoom"
+              >
+                <Maximize2 className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-8 w-full flex flex-col items-center">
+            {previewError ? (
+              <div className="text-center space-y-2 py-10">
+                <p className="text-xs font-bold text-slate-500">PDF preview unavailable</p>
+                <p className="text-[11px] text-slate-400 max-w-[220px]">
+                  {previewError} You can still print this job.
+                </p>
+              </div>
+            ) : previewUrl ? (
+              <div className="max-w-full overflow-auto">
+                <Document
+                  file={previewUrl}
+                  onLoadSuccess={({ numPages: n }) => setNumPages(n)}
+                  loading={<div className="text-xs text-slate-400 py-10">Loading PDF...</div>}
+                >
+                  <Page
+                    pageNumber={Math.min(pageNum, numPages)}
+                    scale={scale}
+                    width={360}
+                  />
+                </Document>
+              </div>
+            ) : (
+              <div className="text-xs text-slate-400 py-10">Loading preview...</div>
+            )}
+
+            <div className="flex items-center gap-2 mt-3 text-[10px] text-slate-400 font-bold">
+              <button
+                type="button"
+                disabled={pageNum <= 1}
+                onClick={() => setPageNum((p) => Math.max(1, p - 1))}
+                className="px-2 py-1 border rounded disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <span className="font-mono">
+                {pageNum} / {pageCount}
+              </span>
+              <button
+                type="button"
+                disabled={pageNum >= pageCount}
+                onClick={() => setPageNum((p) => Math.min(pageCount, p + 1))}
+                className="px-2 py-1 border rounded disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="md:col-span-2 flex flex-col justify-between space-y-6">
+          <div className="space-y-4">
+            <h3 className="text-xs font-black text-slate-400 uppercase tracking-wider border-b pb-1.5">
+              Print Settings
+            </h3>
+
+            <div className="space-y-1.5">
+              <label className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
+                Copies
+              </label>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setCopies(Math.max(1, copies - 1))}
+                  className="h-8 w-8 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-850 rounded-lg text-slate-500 font-bold flex items-center justify-center"
+                >
+                  -
+                </button>
+                <span className="h-8 w-12 border border-slate-200 dark:border-slate-800 rounded-lg flex items-center justify-center font-bold text-sm bg-slate-50/50 dark:bg-slate-950/20 font-mono">
+                  {copies}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCopies(Math.min(20, copies + 1))}
+                  className="h-8 w-8 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-850 rounded-lg text-slate-500 font-bold flex items-center justify-center"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
+                Page Range
+              </label>
+              <select
+                value={pageRange}
+                onChange={(e) => setPageRange(e.target.value)}
+                className="w-full h-8 px-2 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-semibold bg-transparent outline-none cursor-pointer"
+              >
+                <option value="all">All Pages ({pageCount})</option>
+                <option value="current">Current Page ({pageNum})</option>
+                <option value="custom">Custom Range</option>
+              </select>
+              {pageRange === "custom" && (
+                <input
+                  value={customRange}
+                  onChange={(e) => setCustomRange(e.target.value)}
+                  placeholder="e.g. 1-3,5"
+                  className="w-full h-8 px-2 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-mono bg-transparent outline-none"
+                />
+              )}
+            </div>
+
+            <div className="pt-2.5 border-t space-y-1.5 text-[10px] text-slate-400 font-semibold uppercase tracking-wider">
+              <div className="flex justify-between">
+                <span>File Size:</span>
+                <span className="text-slate-600 dark:text-slate-300 font-mono">{fileSizeMb} MB</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Pages:</span>
+                <span className="text-slate-600 dark:text-slate-300 font-mono">{pageCount}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 border-t pt-4">
+            <Button
+              onClick={handlePrintConfirm}
+              disabled={isActionLoading}
+              className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 rounded-lg text-xs shadow-sm flex items-center justify-center gap-1.5"
+            >
+              Confirm Print
+            </Button>
+
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                onClick={onClose}
+                className="flex-1 h-8 text-[10px] font-bold rounded-lg border-slate-200 hover:bg-slate-50 text-slate-650"
+              >
+                Cancel
+              </Button>
+              {(job.status === "PENDING" || job.status === "FAILED") && (
+                <Button
+                  variant="outline"
+                  onClick={handleDeleteClick}
+                  disabled={isActionLoading}
+                  className="h-8 px-2.5 border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-900/30 dark:text-rose-400 dark:hover:bg-rose-950/20 rounded-lg"
+                  title="Delete Job"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+};
 
 export const PdfPreviewDialog: React.FC<PdfPreviewDialogProps> = ({
   jobs,
   onPrint,
   onDelete,
   isActionLoading,
+  onPrintOptionsChange,
 }) => {
   const activePreviewJobId = useUiStore((state) => state.activePreviewJobId);
   const setActivePreviewJobId = useUiStore((state) => state.setActivePreviewJobId);
@@ -25,135 +304,18 @@ export const PdfPreviewDialog: React.FC<PdfPreviewDialogProps> = ({
 
   if (!job) return null;
 
-  const fileSizeKb = (job.file_size / 1024).toFixed(1);
-  const fileDate = new Date(job.created_at).toLocaleString();
-
-  const handlePrintClick = () => {
-    onPrint(job.id);
-    setActivePreviewJobId(null);
-  };
-
-  const handleDeleteClick = () => {
-    onDelete(job.id);
-    setActivePreviewJobId(null);
-  };
-
   return (
     <Dialog open={!!activePreviewJobId} onOpenChange={(open: boolean) => !open && setActivePreviewJobId(null)}>
-      <DialogContent className="max-w-2xl sm:rounded-lg">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-lg font-bold">
-            <FileText className="h-5 w-5 text-blue-600" />
-            Document Preview
-          </DialogTitle>
-        </DialogHeader>
-
-        <div className="grid gap-6 md:grid-cols-2 py-4">
-          {/* Mock Document Canvas Visual */}
-          <div className="flex flex-col items-center justify-center border border-dashed rounded-xl bg-slate-50 dark:bg-slate-900/50 p-6 min-h-[300px] select-none">
-            <div className="relative w-[180px] h-[240px] bg-white dark:bg-slate-950 border shadow-md rounded-md p-4 flex flex-col justify-between overflow-hidden">
-              {/* Mock Header lines */}
-              <div className="space-y-1">
-                <div className="h-2 w-1/3 bg-slate-200 dark:bg-slate-800 rounded"></div>
-                <div className="h-2 w-2/3 bg-slate-100 dark:bg-slate-900 rounded"></div>
-              </div>
-              
-              {/* Mock Document content graphic */}
-              <div className="flex-1 flex flex-col justify-center space-y-2 py-4">
-                <div className="h-1 w-full bg-slate-100 dark:bg-slate-900 rounded"></div>
-                <div className="h-1 w-full bg-slate-100 dark:bg-slate-900 rounded"></div>
-                <div className="h-1 w-4/5 bg-slate-100 dark:bg-slate-900 rounded"></div>
-                <div className="h-1 w-full bg-slate-100 dark:bg-slate-900 rounded"></div>
-                <div className="h-1 w-2/3 bg-slate-100 dark:bg-slate-900 rounded"></div>
-              </div>
-
-              {/* Mock Footer with page tag */}
-              <div className="flex justify-between items-center text-[10px] text-slate-400 font-medium">
-                <span className="truncate max-w-[100px]">{job.file_name}</span>
-                <span>Page 1 of {job.page_count}</span>
-              </div>
-            </div>
-            <p className="text-xs text-slate-400 mt-4">Safe Sandbox PDF Metadata Preview</p>
-          </div>
-
-          {/* Metadata details */}
-          <div className="flex flex-col justify-between space-y-4">
-            <div className="space-y-4">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-1">File Name</h3>
-                <p className="text-base font-bold break-all">{job.file_name}</p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">File Size</h4>
-                  <p className="text-sm font-medium flex items-center gap-1.5">
-                    <HardDrive className="h-3.5 w-3.5 text-slate-400" />
-                    {fileSizeKb} KB
-                  </p>
-                </div>
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Total Pages</h4>
-                  <p className="text-sm font-medium flex items-center gap-1.5">
-                    <FileText className="h-3.5 w-3.5 text-slate-400" />
-                    {job.page_count} sheets
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-1">Submitted At</h3>
-                <p className="text-sm font-medium flex items-center gap-1.5">
-                  <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                  {fileDate}
-                </p>
-              </div>
-
-              <div>
-                <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-1">Status</h3>
-                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${
-                  job.status === "PENDING"
-                    ? "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/20 dark:text-blue-400 dark:border-blue-900/30"
-                    : job.status === "PRINTED"
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/20 dark:text-emerald-400 dark:border-emerald-900/30"
-                    : "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/20 dark:text-rose-400 dark:border-rose-900/30"
-                }`}>
-                  {job.status}
-                </span>
-              </div>
-            </div>
-
-            {/* Quick Actions inside preview */}
-            <div className="flex gap-2">
-              {job.status === "PENDING" && (
-                <>
-                  <Button
-                    onClick={handlePrintClick}
-                    disabled={isActionLoading}
-                    className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
-                  >
-                    <Printer className="mr-2 h-4 w-4" />
-                    Print
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={handleDeleteClick}
-                    disabled={isActionLoading}
-                    className="border-rose-200 dark:border-rose-900/30 hover:bg-rose-50 dark:hover:bg-rose-950/20 text-rose-600 dark:text-rose-400"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <DialogFooter className="border-t pt-4">
-          <Button variant="ghost" onClick={() => setActivePreviewJobId(null)}>
-            Close
-          </Button>
-        </DialogFooter>
+      <DialogContent className="max-w-3xl sm:rounded-2xl border shadow-xl p-0 overflow-hidden bg-white dark:bg-slate-900 font-sans select-none">
+        <PreviewBody
+          key={job.id}
+          job={job}
+          onPrint={onPrint}
+          onDelete={onDelete}
+          isActionLoading={isActionLoading}
+          onPrintOptionsChange={onPrintOptionsChange}
+          onClose={() => setActivePreviewJobId(null)}
+        />
       </DialogContent>
     </Dialog>
   );

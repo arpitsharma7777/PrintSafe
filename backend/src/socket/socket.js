@@ -1,4 +1,5 @@
 const { Server } = require("socket.io");
+const logger = require("../utils/logger");
 
 let io;
 
@@ -11,10 +12,17 @@ const initSocket = (httpServer) => {
   });
 
   io.on("connection", (socket) => {
-    console.log(`Socket connected: ${socket.id}`);
+    logger.info({ socketId: socket.id }, "Socket connected");
+
+    socket.on("join", (shopId) => {
+      if (!shopId) return;
+      const room = "shop:" + shopId;
+      socket.join(room);
+      logger.info({ socketId: socket.id, room }, "Socket joined shop room");
+    });
 
     socket.on("disconnect", () => {
-      console.log(`Socket disconnected: ${socket.id}`);
+      logger.info({ socketId: socket.id }, "Socket disconnected");
     });
   });
 

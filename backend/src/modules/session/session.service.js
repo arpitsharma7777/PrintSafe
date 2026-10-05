@@ -2,6 +2,8 @@ const { createSession: dbCreateSession, findSessionById: dbFindSessionById } = r
 const { markSessionExpired: dbMarkSessionExpired } = require("./session.repository");
 const { isRedisActive, getRedisClient } = require("../../config/redis");
 const logger = require("../../utils/logger");
+const { getShopById } = require("../shop/shop.service");
+const AppError = require("../../utils/AppError");
 
 const getCacheKey = (sessionId) => `printsafe:v1:session:${sessionId}`;
 
@@ -74,8 +76,19 @@ const getSessionById = async (sessionId) => {
  * Cache is not prepopulated (lazy loading is used via cache-aside).
  * @returns {Promise<Object>}
  */
-const createSession = async () => {
-  return await dbCreateSession();
+const createSession = async (shopId) => {
+  // 1. Verify shop exists in the database
+  const shop = await getShopById(shopId);
+  if (!shop) {
+    throw new AppError("Shop not found", 404);
+  }
+
+  // 2. Verify shop is active
+  if (!shop.is_active) {
+    throw new AppError("Shop is currently inactive", 400);
+  }
+
+  return await dbCreateSession(shopId);
 };
 
 /**

@@ -1,0 +1,138 @@
+const express = require("express");
+const QRCode = require("qrcode");
+const { getShopBySlug, updateShopProfile, updateShopSettings } = require("./shop.service");
+const { createSession } = require("../session/session.service");
+const { requireAuth, requireShopAccess } = require("../../middleware/auth.middleware");
+const env = require("../../config/env");
+const logger = require("../../utils/logger");
+const AppError = require("../../utils/AppError");
+const { sendSuccess } = require("../../utils/apiResponse");
+
+const router = express.Router();
+
+const buildRedirectUrl = (shopSlug) => {
+  const base = (env.publicBackendUrl || "").replace(/\/$/, "");
+  return base + "/s/" + shopSlug;
+};
+
+const normalizeShop = (shop) => {
+  let settings = shop.settings;
+  if (typeof settings === "string") {
+    try {
+      settings = JSON.parse(settings);
+    } catch {
+      settings = {};
+    }
+  }
+  return Object.assign({}, shop, { settings: settings || {} });
+};
+
+router.get("/:shopSlug", async (req, res, next) => {
+  try {
+    const { shopSlug } = req.params;
+
+    const shop = await getShopBySlug(shopSlug);
+    if (!shop) {
+      logger.warn({ shopSlug }, "QR Scan rejected: Shop not found");
+      return res.redirect(env.frontendUrl + "/error?message=Shop%20not%20found");
+    }
+
+    if (!shop.is_active) {
+      logger.warn({ shopSlug }, "QR Scan rejected: Shop is inactive");
+      return res.redirect(env.frontendUrl + "/error?message=Shop%20is%20currently%20inactive");
+    }
+
+    const session = await createSession(shop.id);
+    logger.info({ shopSlug, sessionId: session.id }, "QR Scan successful: Created session");
+
+    return res.redirect(env.frontendUrl + "/session/" + session.id);
+  } catch (error) {
+    logger.error(error, "Error during QR session redirection");
+    return res.redirect(env.frontendUrl + "/error?message=Internal%20server%20error");
+  }
+});
+
+router.get("/:shopSlug/profile", async (req, res, next) => {
+  try {
+    const shop = await getShopBySlug(req.params.shopSlug);
+    if (!shop) {
+      throw new AppError("Shop not found", 404);
+    }
+    return sendSuccess(res, 200, "Shop fetched successfully", { shop: normalizeShop(shop) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.patch("/:shopSlug/profile", requireAuth, requireShopAccess, async (req, res, next) => {
+  try {
+    const { shopSlug } = req.params;
+    const { name, phone, address } = req.body || {};
+
+    if (!name && phone === undefined && address === undefined) {
+      throw new AppError("No profile fields provided", 400);
+    }
+
+    const shop = await updateShopProfile(shopSlug, { name, phone, address });
+    if (!shop) {
+      throw new AppError("Shop not found", 404);
+    }
+
+    return sendSuccess(res, 200, "Shop profile updated successfully", { shop: normalizeShop(shop) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.patch("/:shopSlug/settings", requireAuth, requireShopAccess, async (req, res, next) => {
+  try {
+    const { shopSlug } = req.params;
+    const { preferredPrinter } = req.body || {};
+
+    const settingsPatch = {};
+    if (preferredPrinter !== undefined) {
+      if (preferredPrinter !== null && typeof preferredPrinter !== "string") {
+        throw new AppError("preferredPrinter must be a string or null", 400);
+      }
+      if (typeof preferredPrinter === "string" && preferredPrinter.length > 255) {
+        throw new AppError("preferredPrinter is too long", 400);
+      }
+      settingsPatch.preferredPrinter = preferredPrinter;
+    }
+
+    const shop = await updateShopSettings(shopSlug, settingsPatch);
+    if (!shop) {
+      throw new AppError("Shop not found", 404);
+    }
+
+    return sendSuccess(res, 200, "Shop settings updated successfully", { shop: normalizeShop(shop) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get("/:shopSlug/qr", async (req, res, next) => {
+  try {
+    const { shopSlug } = req.params;
+
+    const shop = await getShopBySlug(shopSlug);
+    if (!shop) {
+      return res.status(404).json({ success: false, message: "Shop not found" });
+    }
+
+    const qrUrl = buildRedirectUrl(shopSlug);
+    const qrBuffer = await QRCode.toBuffer(qrUrl, {
+      type: "png",
+      width: 300,
+      color: { dark: "#0F172A", light: "#FFFFFF" },
+    });
+
+    res.setHeader("Content-Type", "image/png");
+    return res.send(qrBuffer);
+  } catch (error) {
+    logger.error(error, "Failed to generate QR Code image");
+    return next(error);
+  }
+});
+
+module.exports = router;

@@ -3,6 +3,8 @@ const { expireSession } = require("../session/session.service");
 const { findNonDeletedJobsBySessionId } = require("../jobs/jobs.repository");
 const { deleteJob } = require("../jobs/jobs.service");
 const logger = require("../../utils/logger");
+const fs = require("fs/promises");
+const path = require("path");
 
 /**
  * Periodically processes expired active sessions, unlinks their uploaded PDF files,
@@ -36,8 +38,21 @@ const runSessionCleanup = async () => {
       // 3. Mark the session as EXPIRED in the database and invalidate its cache
       // This is done last so if the process crashes mid-way, the session is not marked EXPIRED
       // and will be picked up on the next worker run to clean up any remaining files.
-      await expireSession(session.id);
-      logger.info({ sessionId: session.id }, "Successfully marked session as EXPIRED");
+      try {
+        await expireSession(session.id);
+        logger.info({ sessionId: session.id }, "Successfully marked session as EXPIRED");
+      } catch (expireError) {
+        logger.error(expireError, "Error marking session as EXPIRED in DB", { sessionId: session.id });
+      }
+
+      // 4. Always attempt to remove the session directory from disk
+      const sessionDir = path.join(__dirname, "../../../uploads", session.id);
+      try {
+        await fs.rm(sessionDir, { recursive: true, force: true });
+        logger.info({ sessionId: session.id }, "Removed session directory from disk");
+      } catch (dirError) {
+        logger.error(dirError, "Failed to remove session directory during cleanup", { sessionId: session.id });
+      }
     } catch (sessionError) {
       logger.error(sessionError, "Error cleaning up expired session", { sessionId: session.id });
     }
