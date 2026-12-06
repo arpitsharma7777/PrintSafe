@@ -1,15 +1,8 @@
 const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
 const pool = require("../../config/db");
-const env = require("../../config/env");
+const { signOperatorToken: signToken } = require("../../config/auth");
 const AppError = require("../../utils/AppError");
 const logger = require("../../utils/logger");
-
-const signToken = (operatorId) => {
-  return jwt.sign({ sub: operatorId }, env.jwtSecret, {
-    expiresIn: env.jwtExpiresIn,
-  });
-};
 
 const login = async (email, password) => {
   if (!email || !password) {

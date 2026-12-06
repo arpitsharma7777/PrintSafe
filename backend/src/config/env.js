@@ -10,8 +10,6 @@ const env = {
   jobRateLimitWindowMs: Number(process.env.JOB_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
   jobRateLimitMax: Number(process.env.JOB_RATE_LIMIT_MAX) || 10,
   redisUrl: process.env.REDIS_URL || "redis://localhost:6379",
-  jwtSecret: process.env.JWT_SECRET || "dev-insecure-jwt-secret-change-me",
-  jwtExpiresIn: process.env.JWT_EXPIRES_IN || "12h",
 };
 
 module.exports = env;

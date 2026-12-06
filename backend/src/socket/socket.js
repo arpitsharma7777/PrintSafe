@@ -1,5 +1,5 @@
 const { Server } = require("socket.io");
-const jwt = require("jsonwebtoken");
+const { getAuthConfig, verifyOperatorToken } = require("../config/auth");
 const pool = require("../config/db");
 const env = require("../config/env");
 const logger = require("../utils/logger");
@@ -33,7 +33,7 @@ const defaultLoadOperatorById = async (operatorId) => {
  */
 const verifySocketToken = async (
   token,
-  { loadOperatorById = defaultLoadOperatorById, jwtSecret = env.jwtSecret } = {}
+  { loadOperatorById = defaultLoadOperatorById } = {}
 ) => {
   if (!token) {
     const err = new Error("Authentication required");
@@ -43,7 +43,7 @@ const verifySocketToken = async (
 
   let payload;
   try {
-    payload = jwt.verify(token, jwtSecret);
+    payload = verifyOperatorToken(token);
   } catch {
     const err = new Error("Invalid or expired token");
     err.status = 401;
@@ -79,8 +79,8 @@ const verifySocketToken = async (
  * - "join" only succeeds for the operator's own shop_id.
  */
 const initSocket = (httpServer, deps = {}) => {
+  getAuthConfig();
   const loadOperatorById = deps.loadOperatorById || defaultLoadOperatorById;
-  const jwtSecret = deps.jwtSecret || env.jwtSecret;
   const corsOrigin = deps.corsOrigin !== undefined ? deps.corsOrigin : (env.frontendUrl || true);
 
   io = new Server(httpServer, {
@@ -102,7 +102,7 @@ const initSocket = (httpServer, deps = {}) => {
     }
 
     try {
-      const operator = await verifySocketToken(token, { loadOperatorById, jwtSecret });
+      const operator = await verifySocketToken(token, { loadOperatorById });
       socket.data.operator = operator;
       socket.data.shopId = operator.shop_id;
       socket.data.isAnonymous = false;

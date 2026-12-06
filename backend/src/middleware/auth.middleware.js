@@ -1,6 +1,5 @@
-const jwt = require("jsonwebtoken");
+const { verifyOperatorToken } = require("../config/auth");
 const AppError = require("../utils/AppError");
-const env = require("../config/env");
 const pool = require("../config/db");
 
 const getBearerToken = (req) => {
@@ -20,7 +19,7 @@ const requireAuth = async (req, res, next) => {
 
     let payload;
     try {
-      payload = jwt.verify(token, env.jwtSecret);
+      payload = verifyOperatorToken(token);
     } catch {
       throw new AppError("Invalid or expired token", 401);
     }

@@ -1,4 +1,11 @@
-require("dotenv").config();
+require("dotenv").config({ quiet: true });
+
+try {
+  require("./config/auth").getAuthConfig();
+} catch (error) {
+  console.error(`Authentication configuration error: ${error.message}`);
+  process.exit(1);
+}
 
 const http = require("http");
 

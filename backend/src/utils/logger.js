@@ -6,7 +6,7 @@ const logger = pino({
   redact: [
     "req.headers.authorization",
     "req.headers.cookie",
-    "req.headers[\"set-cookie\"]",
+    "res.headers[\"set-cookie\"]",
   ],
   transport: env.nodeEnv === "development"
     ? {

@@ -3,6 +3,7 @@ const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { runAuthStage, AuthProcessCleanupError } = require("./auth-processes");
 const {
   onceAsync, createTempDirectory, identifyTempDirectory, removeTempDirectory,
 } = require("./fixtures");
@@ -130,7 +131,7 @@ async function removeProject(docker, { project, owner }) {
     "Disposable resources remain. Use the recovery record");
 }
 
-async function runIntegration(signal, { source = process.env, exec = execute, log = console.log } = {}) {
+async function runIntegration(signal, { source = process.env, exec = execute, log = console.log, auth = false } = {}) {
   const { context, endpoint, env, docker } = await selectDocker(source, exec);
   signal.throwIfAborted();
   const workspace = await createTempDirectory();
@@ -151,6 +152,7 @@ async function runIntegration(signal, { source = process.env, exec = execute, lo
     cwd: directory, env: { ...childEnvironment(source), NODE_ENV: "test", ...settings },
   }, operation, 30_000);
   let started = false;
+  let retainForRecovery = false;
   const cleanup = onceAsync(async () => {
     if (started) {
       try {
@@ -195,11 +197,23 @@ async function runIntegration(signal, { source = process.env, exec = execute, lo
     const redis = { REDIS_URL: `redis://:${redisPassword}@127.0.0.1:${redisPort}` };
     log(await stage(checkScript, ["redis"], redis, "Redis authenticated PING"));
     signal.throwIfAborted();
+    if (auth) {
+      const jwt = { JWT_SECRET: randomBytes(32).toString("hex"), JWT_EXPIRES_IN: "2m" };
+      log(await runAuthStage({ cwd: directory, signal, log,
+        env: { ...childEnvironment(source), NODE_ENV: "test", ...pg, ...redis, ...jwt },
+        onFixture: ({ pid, port }) => log(`Auth fixture listening on 127.0.0.1:${port} (PID ${pid}).`),
+      }));
+      signal.throwIfAborted();
+    }
   } catch (error) {
+    if (error instanceof AuthProcessCleanupError) {
+      retainForRecovery = true;
+      throw new Error(`Could not confirm auth process exit. Recovery directory: ${directory}`);
+    }
     signal.throwIfAborted();
     throw error;
   } finally {
-    await cleanup();
+    if (!retainForRecovery) await cleanup();
   }
   signal.throwIfAborted();
 }
@@ -236,7 +250,8 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   withSignals(async signal => {
     if (args.length === 0) return runIntegration(signal);
-    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--recover <absolute-recovery-directory>]");
+    if (args.length === 1 && args[0] === "--auth") return runIntegration(signal, { auth: true });
+    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --recover <absolute-recovery-directory>]");
     signal.throwIfAborted();
     await recover(args[1]);
     signal.throwIfAborted();

@@ -3,6 +3,7 @@ const { login, getMe } = require("./auth.service");
 const { requireAuth } = require("../../middleware/auth.middleware");
 const { sendSuccess } = require("../../utils/apiResponse");
 const env = require("../../config/env");
+const { getAuthConfig } = require("../../config/auth");
 
 const router = express.Router();
 
@@ -12,7 +13,7 @@ const cookieOptions = () => {
     httpOnly: true,
     sameSite: isProd ? "none" : "lax",
     secure: isProd,
-    maxAge: 12 * 60 * 60 * 1000,
+    maxAge: getAuthConfig().expiresInSeconds * 1000,
   };
 };
 

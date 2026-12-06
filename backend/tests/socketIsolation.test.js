@@ -1,8 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("http");
-const jwt = require("jsonwebtoken");
+const { randomBytes } = require("node:crypto");
 const { io: ioClient } = require("socket.io-client");
+
+process.env.JWT_SECRET = randomBytes(32).toString("hex");
+process.env.JWT_EXPIRES_IN = "1h";
+const { signOperatorToken: signToken } = require("../src/config/auth");
 
 const {
   initSocket,
@@ -12,9 +16,6 @@ const {
   verifySocketToken,
 } = require("../src/socket/socket");
 const { emitToShop } = require("../src/socket/jobSocket");
-const env = require("../src/config/env");
-
-const SECRET = env.jwtSecret || "dev-insecure-jwt-secret-change-me";
 
 const OPERATORS = {
   "op-a": { id: "op-a", shop_id: "shop-a", email: "a@shop.test", name: "Op A", is_active: true },
@@ -23,8 +24,6 @@ const OPERATORS = {
 };
 
 const loadOperatorById = async (id) => OPERATORS[id] || null;
-
-const signToken = (operatorId) => jwt.sign({ sub: operatorId }, SECRET, { expiresIn: "1h" });
 
 const waitFor = (socket, event, timeoutMs = 2000) =>
   new Promise((resolve, reject) => {
@@ -78,7 +77,6 @@ const createTestServer = async (deps = {}) => {
   const server = http.createServer();
   const io = initSocket(server, {
     loadOperatorById,
-    jwtSecret: SECRET,
     corsOrigin: true,
     ...deps,
   });
@@ -104,22 +102,22 @@ test("extractToken reads handshake.auth.token and Bearer headers", () => {
 });
 
 test("verifySocketToken rejects missing, invalid, and inactive operators", async () => {
-  await assert.rejects(() => verifySocketToken(null, { loadOperatorById, jwtSecret: SECRET }), {
+  await assert.rejects(() => verifySocketToken(null, { loadOperatorById }), {
     message: "Authentication required",
   });
-  await assert.rejects(() => verifySocketToken("not-a-jwt", { loadOperatorById, jwtSecret: SECRET }), {
+  await assert.rejects(() => verifySocketToken("not-a-jwt", { loadOperatorById }), {
     message: "Invalid or expired token",
   });
 
   const inactiveToken = signToken("op-inactive");
   await assert.rejects(
-    () => verifySocketToken(inactiveToken, { loadOperatorById, jwtSecret: SECRET }),
+    () => verifySocketToken(inactiveToken, { loadOperatorById }),
     { message: "Operator not found or inactive" }
   );
 
   const unknownToken = signToken("missing-op");
   await assert.rejects(
-    () => verifySocketToken(unknownToken, { loadOperatorById, jwtSecret: SECRET }),
+    () => verifySocketToken(unknownToken, { loadOperatorById }),
     { message: "Operator not found or inactive" }
   );
 });
@@ -127,7 +125,6 @@ test("verifySocketToken rejects missing, invalid, and inactive operators", async
 test("verifySocketToken resolves operator shop_id from DB, not client input", async () => {
   const operator = await verifySocketToken(signToken("op-a"), {
     loadOperatorById,
-    jwtSecret: SECRET,
   });
   assert.equal(operator.id, "op-a");
   assert.equal(operator.shop_id, "shop-a");

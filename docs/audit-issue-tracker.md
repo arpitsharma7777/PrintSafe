@@ -4,7 +4,7 @@ Baseline commit `ef7158211141f6ed62bbaf98bead5f64295c69f7` on `feature/beta-hard
 
 | ID | Severity | Finding | Code anchor | Status |
 |---|---|---|---|---|
-| PS-01 | Critical | JWT signing fallback and preset seed credentials | [Environment](../backend/src/config/env.js#L13), [seed](../backend/db/seed.js#L40) | Open |
+| PS-01 | Critical | JWT signing fallback and preset seed credentials | [Auth configuration](../backend/src/config/auth.js), [seed](../backend/db/seed.js#L4), [live regression checks](../backend/tests/integration/auth-checks.js) | RESOLVED |
 | PS-02 | High | Shop authorization can resolve a different shop from the update target | [Shop authorization](../backend/src/middleware/auth.middleware.js#L50), [shop updates](../backend/src/modules/shop/shop.repository.js#L52) | Open |
 | PS-03 | High | Credentialed CORS and browser mutation protections | [Express](../backend/src/app.js#L26), [auth cookies](../backend/src/modules/auth/auth.routes.js#L9) | Open |
 | PS-04 | High | Operator session and socket revocation | [Auth routes](../backend/src/modules/auth/auth.routes.js#L19), [socket handshake](../backend/src/socket/socket.js#L94) | Open |
@@ -31,3 +31,19 @@ Baseline commit `ef7158211141f6ed62bbaf98bead5f64295c69f7` on `feature/beta-hard
 | PS-25 | Medium | Integration and release coverage | [Backend tests](../backend/tests/), [frontend scripts](../frontend/package.json#L6) | Open |
 | PS-26 | High | Deployment, readiness, shutdown, and recovery | [Server entry point](../backend/src/server.js#L14), [Redis config](../backend/src/config/redis.js#L13) | Open |
 | PS-27 | Low | Documentation and configuration drift | [README](../README.md), [previous baseline](../AUDIT_BASELINE.md), [frontend README](../frontend/README.md) | Open |
+
+## Phase 01 acceptance
+
+**Phase 01: PASS. Independent acceptance: APPROVED.** The owner approved PS-01 resolution and the local Phase 01 commit. Phase 01.1 corrected response-cookie logging, weak demo seed password validation, missing JWT lifetime claims, and fixture shutdown. Phase 01.2 stabilized the live auth stage and verified three consecutive successful runs. Phase 01.3 verified the final implementation.
+
+| Final verification | Result |
+|---|---|
+| Backend tests and JavaScript syntax | `npm test` exited `0` with 49 passed, 0 failed, 0 skipped, and 0 cancelled. All 64 backend JavaScript files passed `node --check`. |
+| Standard disposable integration | Exit `0`. Fresh PostgreSQL applied and recorded migrations 001–005. Authenticated Redis returned `PONG`. Conflicting inherited test settings did not affect either connection. |
+| Live authentication and demo seed | Exit `0`. The auth stage took 31.411 seconds, and the full run took 50.604 seconds. REST and Socket.IO passed 17 token rejection cases each, including mandatory claim and retired-key checks. JWT and cookie lifetimes matched. All 19 rejected seed configurations produced zero writes. Valid synthetic seeding succeeded, and repeat seeding preserved the existing operator and password hash. |
+| Docker-backed lifecycle matrix | Controlled fixture startup failure and auth execution timeout each returned the expected exit `1`. A Windows console Ctrl+C during an active auth request returned `130`. Owned processes exited and opened ports were released before supporting containers were removed. Project containers, networks, volumes, and temporary directories were gone afterward. Unrelated sentinels survived. |
+| Frontend and repository review | Lint, both TypeScript checks, and production build exited `0`. The credential scan and tracked and untracked whitespace checks passed. Existing cookie security flags were preserved. |
+
+Deployments require a provisioned 32-byte JWT key represented as 64 hexadecimal characters, consistent across backend instances. Keep backend clocks synchronized because JWT claim validation has zero clock-skew tolerance. Key changes require operator reauthentication. Treat suspected historical credential exposure under the applicable incident and retention procedures. [Configuration and rollout](../README.md#security-notes)
+
+Native POSIX signal delivery was not verified on Windows. Power loss or uncatchable termination can prevent in-process cleanup. Use the project-scoped recovery procedure for resources with verified ownership. The pre-existing `printsafe-test-CbOeMa` directory was preserved because its ownership could not be established. [Disposable integration recovery](phase-00-baseline.md#interruptions-and-recovery)

@@ -31,9 +31,13 @@ npm run db:seed
 npm run dev
 ```
 
-Default seeded operator (override via `OPERATOR_EMAIL` / `OPERATOR_PASSWORD` in `.env`):
-- Email: `operator@example.com`
-- Password: `change-me`
+`npm run db:seed` normally creates only the local demo shop. To create a demo operator, explicitly select `NODE_ENV=development` or `test`, set `SEED_DEMO_OPERATOR=true`, and supply your own `OPERATOR_EMAIL` and `OPERATOR_PASSWORD`. Generate the demo password locally:
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+```
+
+The seed requires 32 bytes in canonical unpadded Base64URL form (43 characters). It rejects blanks, placeholder text, and obvious repeated or sequential byte patterns before loading the database client. The encoding check cannot establish how the bytes were generated. This policy applies to demo seeding. Rerunning the seed with an existing email preserves the existing operator and password hash. The demo seed is disabled in production.
 
 ### 2. Frontend
 
@@ -50,6 +54,8 @@ npm run dev
 cd backend
 npm test
 ```
+
+From the repository root, run `node backend/tests/integration/run.js --auth` to verify startup, authentication, and seeding using the disposable PostgreSQL and Redis services. See the [Phase 00 integration setup](docs/phase-00-baseline.md#disposable-integration-checks).
 
 ## Key Routes
 
@@ -82,7 +88,21 @@ npm test
 
 - Operators authenticate; customers use short-lived session IDs from QR
 - Jobs/sessions have TTL; cleanup worker + session close purge files
-- JWT secret must be set in production via `JWT_SECRET`
+- Every backend runtime requires a provisioned `JWT_SECRET`. Generate one locally and put it in the ignored backend `.env` or the deployment secret store. Do not copy it into source or logs.
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+The value must be 64 hexadecimal characters representing 32 random bytes. The backend decodes the hex consistently for HS256 signing and verification. Format validation rejects obvious weak patterns but cannot verify how a key was generated.
+
+`JWT_EXPIRES_IN` defaults to `12h`. Set a positive whole number of seconds (`3600`) or use `s`, `m`, `h`, or `d` (`2h`). The maximum is `7d`, limiting the lifetime of an operator token without a revocation check. Bare numbers now mean seconds. Use explicit units when migrating an existing value because the underlying JWT library previously treated bare environment strings as milliseconds. The JWT and cookie use the same lifetime, with the cookie duration converted to milliseconds for Express. Verification requires integer issuance and expiration timestamps, a lifetime of 1 second through 7 days, and zero clock-skew tolerance. Keep backend clocks synchronized. Changing the configured duration affects newly issued tokens.
+
+When moving to this key format or rotating a key, provision the new secret consistently across backend instances and restart them. Tokens signed with the prior key or the old raw-text representation are rejected, and operators must sign in again.
+
+Historical HTTP logs may contain previously issued authentication cookies. Treat suspected exposure as a credential incident. Restrict access to affected logs, notify the responsible security operator, and rotate the signing key across backend instances so previously issued tokens are rejected. Preserve evidence and follow the applicable log-retention policy. Do not delete logs as part of this update.
+
+To roll back Phase 01, revert its code and documentation together, keep the explicit key configuration, and expect operators to sign in again. There is no database migration or password change to undo. Reverting can restore the insecure JWT fallback and predictable demo seed. Do not run the old demo seed during rollback or deploy an insecure rollback to production.
 
 ## Out of Scope
 
