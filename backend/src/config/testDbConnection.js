@@ -1,13 +1,14 @@
-require("dotenv").config();
+require("dotenv").config({ quiet: true });
 
 const pool = require("./db");
 
 const testDbConnection = async () => {
   try {
-    const result = await pool.query("SELECT NOW()");
-    console.log("Database connected successfully:", result.rows[0].now);
+    await pool.query("SELECT 1");
+    console.log("PostgreSQL connection verified (SELECT 1).");
   } catch (error) {
-    console.error("Database connection failed:", error.message);
+    console.error("PostgreSQL connection failed:", error.code || error.name);
+    process.exitCode = 1;
   } finally {
     await pool.end();
   }

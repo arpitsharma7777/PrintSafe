@@ -1,15 +1,27 @@
 const bcrypt = require("bcryptjs");
 const pool = require("../../config/db");
+const { isDatabaseUnavailable } = require("../../config/databaseAvailability");
 const { signOperatorToken: signToken } = require("../../config/auth");
 const AppError = require("../../utils/AppError");
 const logger = require("../../utils/logger");
 
+const queryForLogin = async (sql, values) => {
+  try {
+    return await pool.query(sql, values);
+  } catch (error) {
+    if (isDatabaseUnavailable(error)) {
+      throw new AppError("Sign-in is temporarily unavailable. Please try again shortly.", 503);
+    }
+    throw error;
+  }
+};
+
 const login = async (email, password) => {
-  if (!email || !password) {
+  if (typeof email !== "string" || !email.trim() || typeof password !== "string" || !password) {
     throw new AppError("Email and password are required", 400);
   }
 
-  const operatorResult = await pool.query(
+  const operatorResult = await queryForLogin(
     `SELECT id, shop_id, email, name, password_hash, is_active
      FROM operators
      WHERE email = $1`,
@@ -26,7 +38,7 @@ const login = async (email, password) => {
     throw new AppError("Invalid email or password", 401);
   }
 
-  const shopResult = await pool.query(
+  const shopResult = await queryForLogin(
     `SELECT id, name, slug, phone, address, is_active, settings
      FROM shops WHERE id = $1`,
     [operator.shop_id]

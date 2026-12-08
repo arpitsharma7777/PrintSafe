@@ -4,6 +4,8 @@ const { requireAuth } = require("../../middleware/auth.middleware");
 const { sendSuccess } = require("../../utils/apiResponse");
 const env = require("../../config/env");
 const { getAuthConfig } = require("../../config/auth");
+const logger = require("../../utils/logger");
+const AppError = require("../../utils/AppError");
 
 const router = express.Router();
 
@@ -30,7 +32,9 @@ router.post("/login", async (req, res, next) => {
       shop: result.shop,
     });
   } catch (error) {
-    return next(error);
+    if (error instanceof AppError) return next(error);
+    logger.error({ code: error.code, type: error.name }, "Unexpected login failure");
+    return next(new AppError("Internal Server Error", 500));
   }
 });
 

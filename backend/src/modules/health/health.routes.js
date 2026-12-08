@@ -7,15 +7,14 @@ const router = express.Router();
 router.get("/", async (req, res) => {
   let dbStatus = "DOWN";
   let dbLatency = null;
-  let dbError = null;
 
   try {
     const start = Date.now();
     await pool.query("SELECT 1");
     dbLatency = Date.now() - start;
     dbStatus = "UP";
-  } catch (error) {
-    dbError = error.message;
+  } catch {
+    // Readiness reports the service status without returning connection diagnostics.
   }
 
   const redisHealth = await checkRedisHealth();
@@ -31,7 +30,7 @@ router.get("/", async (req, res) => {
       database: {
         status: dbStatus,
         latencyMs: dbLatency,
-        ...(dbError && { error: dbError }),
+        ...(dbStatus === "DOWN" && { error: "Database unavailable" }),
       },
       redis: redisHealth,
     },
