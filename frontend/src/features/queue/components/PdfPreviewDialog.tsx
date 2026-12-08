@@ -15,6 +15,10 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url
 ).toString();
 
+// JBIG2 and JPEG 2000 page images need PDF.js WASM assets. The Vite build
+// copies pdfjs-dist/wasm to /wasm/; without this base URL those images fail.
+const pdfDocumentOptions = { wasmUrl: "/wasm/" };
+
 interface PdfPreviewDialogProps {
   jobs: Job[];
   onPrint: (jobId: string, options: PrintOptions) => void;
@@ -169,6 +173,7 @@ const PreviewBody: React.FC<{
               <div className="max-w-full overflow-auto">
                 <Document
                   file={previewUrl}
+                  options={pdfDocumentOptions}
                   suspense={false}
                   error={
                     <p role="alert" className="text-xs text-slate-500 py-10">
