@@ -10,7 +10,7 @@ interface SettingsViewProps {
   printers: DiscoveredPrinter[];
   selectedPrinter: string;
   onPrinterChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
-  sessionTtlMinutes?: number;
+  onSetupComplete: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -18,6 +18,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   printers,
   selectedPrinter,
   onPrinterChange,
+  onSetupComplete,
 }) => {
   const updateProfile = useUpdateShopProfile(shop?.slug);
   const updateSettings = useUpdateShopSettings(shop?.slug);
@@ -62,6 +63,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-4 max-w-2xl">
+      {shop.settings?.onboardingPending && (
+        <Card className="border shadow-sm">
+          <CardHeader>
+            <CardTitle>Set up your shop</CardTitle>
+            <p className="text-sm text-slate-500">
+              Save your display name and contact details below. You can finish setup before an administrator assigns a printer.
+            </p>
+          </CardHeader>
+          <CardContent>
+            <Button type="button" disabled={updateSettings.isPending || updateProfile.isPending}
+              onClick={() => {
+                setSavedMsg(null);
+                updateSettings.mutate({ completeOnboarding: true }, {
+                  onSuccess: onSetupComplete,
+                  onError: () => setSavedMsg("Could not finish setup. Try again."),
+                });
+              }}>
+              Finish setup
+            </Button>
+          </CardContent>
+        </Card>
+      )}
       {savedMsg && (
         <div className="text-xs font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/30 rounded-xl px-4 py-2">
           {savedMsg}
@@ -75,8 +98,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <CardContent className="p-5 space-y-4">
           <form onSubmit={handleSaveProfile} className="space-y-3">
             <div className="space-y-1">
-              <label className="text-[10px] font-extrabold text-slate-500 uppercase">Name</label>
+              <label htmlFor="shop-display-name" className="text-[10px] font-extrabold text-slate-500 uppercase">Name</label>
               <input
+                id="shop-display-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="w-full h-9 px-3 border rounded-lg text-xs font-semibold bg-transparent outline-none focus:ring-1 focus:ring-blue-500"
@@ -122,16 +146,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </CardHeader>
         <CardContent className="p-5 space-y-4">
           <div className="space-y-1">
-            <label className="text-[10px] font-extrabold text-slate-500 uppercase">
+            <label htmlFor="preferred-printer" className="text-[10px] font-extrabold text-slate-500 uppercase">
               Preferred Printer
             </label>
             <select
+              id="preferred-printer"
               value={selectedPrinter}
               onChange={onPrinterChange}
+              disabled={!printers.length}
               className="w-full h-9 px-2 border rounded-lg text-xs font-bold bg-transparent outline-none"
             >
               {printers.length === 0 ? (
-                <option value="">No printers found</option>
+                <option value="">No authorized printer available</option>
               ) : (
                 printers.map((p) => (
                   <option key={p.name} value={p.name}>
@@ -141,9 +167,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
             </select>
           </div>
+          {!printers.length && <p className="text-sm text-slate-500">
+            Printer setup required. Ask an administrator to authorize a printer or check the assigned printer.
+          </p>}
           <Button
             onClick={handleSavePrinter}
-            disabled={updateSettings.isPending}
+            disabled={updateSettings.isPending || !selectedPrinter}
             className="text-xs font-bold"
           >
             {updateSettings.isPending ? "Saving..." : "Save Preferred Printer"}

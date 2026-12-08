@@ -18,6 +18,11 @@ export const router = createBrowserRouter([
     lazy: async () => ({ Component: (await import("./pages/LoginPage")).LoginPage }),
   },
   {
+    path: "/register",
+    hydrateFallbackElement: loadingPage,
+    lazy: async () => ({ Component: (await import("./pages/RegisterShopPage")).RegisterShopPage }),
+  },
+  {
     path: "/dashboard/:shopSlug?",
     hydrateFallbackElement: loadingPage,
     element: (

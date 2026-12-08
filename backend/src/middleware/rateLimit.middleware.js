@@ -136,6 +136,8 @@ function limitPublicRequests(name, windowMs, limit, message) {
 
 const loginRateLimiter = limitPublicRequests("login", 15 * 60_000, 15,
   "Too many sign-in attempts. Please try again later.");
+const registrationRateLimiter = limitPublicRequests("shop-registration", 15 * 60_000, 5,
+  "Too many registration attempts. Please try again later.");
 const publicReadRateLimiter = limitPublicRequests("public-read", 60_000, 120,
   "Too many requests. Please try again later.");
 const qrRateLimiter = limitPublicRequests("qr-image", 60_000, 30,
@@ -146,6 +148,7 @@ module.exports = {
   jobRateLimiter,
   printerRateLimiter,
   loginRateLimiter,
+  registrationRateLimiter,
   publicReadRateLimiter,
   qrRateLimiter,
   ResilientRedisStore,

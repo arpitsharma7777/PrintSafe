@@ -54,7 +54,9 @@ export const QueuePage: React.FC = () => {
 
   const [search, setSearch] = useSearchParams();
   const view = search.get("view");
-  const sidebarTab = view === "qrcode" || view === "history" || view === "settings" ? view : "dashboard";
+  const onboardingPending = (shop ?? authShop)?.settings?.onboardingPending === true;
+  const sidebarTab = view === "qrcode" || view === "history" || view === "settings" || view === "dashboard"
+    ? view : onboardingPending ? "settings" : "dashboard";
   const [logoutError, setLogoutError] = useState(false);
 
   const [printingJob, setPrintingJob] = useState<Job | null>(null);
@@ -69,10 +71,7 @@ export const QueuePage: React.FC = () => {
   const preferredPrinter = shop?.settings?.preferredPrinter || "";
 
   const effectivePrinter = (() => {
-    if (
-      selectedPrinter &&
-      (printers.length === 0 || printers.some((p) => p.name === selectedPrinter))
-    ) {
+    if (selectedPrinter && printers.some((p) => p.name === selectedPrinter)) {
       return selectedPrinter;
     }
     if (preferredPrinter && printers.some((p) => p.name === preferredPrinter)) {
@@ -81,7 +80,6 @@ export const QueuePage: React.FC = () => {
     return (
       printers.find((p) => p.status === "DEFAULT")?.name ||
       printers[0]?.name ||
-      selectedPrinter ||
       ""
     );
   })();
@@ -209,7 +207,7 @@ export const QueuePage: React.FC = () => {
               <button
                 key={id}
                 aria-pressed={sidebarTab === id}
-                onClick={() => setSearch(id === "dashboard" ? {} : { view: id })}
+                onClick={() => setSearch(id === "dashboard" && !onboardingPending ? {} : { view: id })}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all duration-200 ${
                   sidebarTab === id
                     ? "bg-blue-50 text-blue-600 dark:bg-blue-950/20 dark:text-blue-400"
@@ -269,7 +267,7 @@ export const QueuePage: React.FC = () => {
                 className="min-w-0 max-w-full text-xs font-bold bg-slate-50 dark:bg-slate-800 border rounded-lg px-2.5 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
               >
                 {printers.length === 0 ? (
-                  <option value="">No printers found</option>
+                  <option value="">No authorized printer available</option>
                 ) : (
                   printers.map((p) => (
                     <option key={p.name} value={p.name}>
@@ -396,7 +394,7 @@ export const QueuePage: React.FC = () => {
               printers={printers}
               selectedPrinter={effectivePrinter}
               onPrinterChange={handlePrinterChange}
-              sessionTtlMinutes={undefined}
+              onSetupComplete={() => setSearch({})}
             />
           )}
         </main>

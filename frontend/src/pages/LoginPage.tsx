@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Shield, LogIn } from "lucide-react";
-import { useLogin } from "../features/shop/api/shop";
+import { useLogin, useShopRegistrationEnabled } from "../features/shop/api/shop";
 import { useAuthStore } from "../store/authStore";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
@@ -9,7 +9,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const [search] = useSearchParams();
+  const { state } = useLocation();
   const login = useLogin();
+  const { data: registrationEnabled } = useShopRegistrationEnabled();
   const setAuth = useAuthStore((s) => s.setAuth);
 
   const [email, setEmail] = useState("");
@@ -50,6 +52,11 @@ export const LoginPage: React.FC = () => {
             </CardTitle>
           </CardHeader>
           <CardContent className="p-6">
+            {state?.shopRegistered === true && (
+              <p role="status" className="mb-4 text-sm text-emerald-700 dark:text-emerald-400">
+                Your shop is registered. Sign in to finish setup.
+              </p>
+            )}
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1">
                 <label className="text-[10px] font-extrabold text-slate-500 uppercase">Email</label>
@@ -90,6 +97,12 @@ export const LoginPage: React.FC = () => {
                 {login.isPending ? "Signing in..." : "Sign In"}
               </Button>
             </form>
+
+            {registrationEnabled && (
+              <Link to="/register" className="mt-4 block text-center text-sm font-semibold text-blue-600 underline">
+                Register Your Shop
+              </Link>
+            )}
 
             <p className="text-[11px] text-slate-400 text-center mt-4">
               Customer uploads do not require login. Scan the shop QR to upload.

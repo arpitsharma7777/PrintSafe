@@ -9,9 +9,27 @@ const env = require("../../config/env");
 const { getAuthConfig } = require("../../config/auth");
 const logger = require("../../utils/logger");
 const AppError = require("../../utils/AppError");
-const { loginRateLimiter } = require("../../middleware/rateLimit.middleware");
+const { loginRateLimiter, registrationRateLimiter } = require("../../middleware/rateLimit.middleware");
+const { registrationEnabled, registerShop } = require("./registration.service");
 
 const router = express.Router();
+
+const requireRegistrationEnabled = (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  if (!registrationEnabled()) return next(new AppError("Shop registration is unavailable.", 404));
+  return next();
+};
+
+router.head("/register", requireRegistrationEnabled, (req, res) => res.sendStatus(204));
+router.post("/register", requireRegistrationEnabled, registrationRateLimiter, async (req, res, next) => {
+  try {
+    await registerShop(req.body);
+    return sendSuccess(res, 201, "Shop registered. Sign in to finish setup.", null);
+  } catch (error) {
+    if (isDatabaseUnavailable(error)) return next(new AppError("Registration is temporarily unavailable.", 503));
+    return next(error);
+  }
+});
 
 const cookieOptions = () => {
   const isProd = env.nodeEnv === "production";
