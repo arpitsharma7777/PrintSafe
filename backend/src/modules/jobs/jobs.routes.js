@@ -1,5 +1,5 @@
 const express = require("express");
-const { handlePdfUpload } = require("../../middleware/upload.middleware");
+const { handlePdfUpload, discardStagedUpload } = require("../../middleware/upload.middleware");
 const { sendSuccess } = require("../../utils/apiResponse");
 const AppError = require("../../utils/AppError");
 const { isValidUuid } = require("../../utils/validators");
@@ -93,15 +93,17 @@ router.get("/:jobId", getJobByIdController);
 router.get("/:jobId/preview", requireAuth, requireJobShopAccess, getJobPreviewController);
 
 router.post("/", jobRateLimiter, handlePdfUpload, async (req, res, next) => {
+  const uploadedFile = req.file;
+  let job;
+  let failure;
   try {
     const { sessionId } = req.body || {};
-    const uploadedFile = req.file;
 
     if (sessionId === undefined) {
       throw new AppError("Missing required session ID", 400);
     }
 
-    if (!isValidUuid(sessionId)) {
+    if (typeof sessionId !== "string" || !isValidUuid(sessionId)) {
       throw new AppError("Invalid session ID format", 400);
     }
 
@@ -109,15 +111,23 @@ router.post("/", jobRateLimiter, handlePdfUpload, async (req, res, next) => {
       throw new AppError("PDF file is required", 400);
     }
 
-    const job = await createPrintJob({
-      sessionId,
-      uploadedFile,
-    });
+    if (sessionId.toLowerCase() !== uploadedFile.sessionId) {
+      throw new AppError("Upload session does not match", 400);
+    }
 
-    return sendSuccess(res, 201, "Job created successfully", { job });
+    job = await createPrintJob({
+      sessionId: uploadedFile.sessionId,
+      uploadedFile,
+      isInterrupted: () => req.aborted || res.destroyed,
+    });
   } catch (error) {
-    return next(error);
+    failure = error;
+  } finally {
+    await discardStagedUpload(uploadedFile);
   }
+
+  if (failure) return next(failure);
+  return sendSuccess(res, 201, "Job created successfully", { job });
 });
 
 router.patch("/:jobId/print", requireAuth, requireJobShopAccess, printJobController);

@@ -2,7 +2,7 @@ const express = require("express");
 const { sendSuccess } = require("../../utils/apiResponse");
 const AppError = require("../../utils/AppError");
 const { isValidUuid } = require("../../utils/validators");
-const { createSession, getSessionById } = require("./session.service");
+const { createSession, getEligibleSession } = require("./session.service");
 const { closeSession } = require("./session.close.service");
 const { sessionRateLimiter } = require("../../middleware/rateLimit.middleware");
 
@@ -38,19 +38,7 @@ router.get("/:sessionId", async (req, res, next) => {
       throw new AppError("Invalid session ID format", 400);
     }
 
-    const session = await getSessionById(sessionId);
-
-    if (!session) {
-      throw new AppError("Session not found", 404);
-    }
-
-    if (session.status === "CLOSED") {
-      throw new AppError("Session has been closed", 410);
-    }
-
-    if (new Date(session.expires_at) < new Date()) {
-      throw new AppError("Session has expired", 410);
-    }
+    const session = await getEligibleSession(sessionId);
 
     return sendSuccess(res, 200, "Session fetched successfully", {
       session,
@@ -69,12 +57,10 @@ router.patch("/:sessionId/close", async (req, res, next) => {
       throw new AppError("Invalid session ID format", 400);
     }
 
-    const session = await getSessionById(sessionId);
-    if (!session) {
+    const closed = await closeSession(sessionId);
+    if (!closed) {
       throw new AppError("Session not found", 404);
     }
-
-    const closed = await closeSession(sessionId);
 
     return sendSuccess(res, 200, "Session closed successfully", {
       session: closed,

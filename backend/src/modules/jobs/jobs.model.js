@@ -24,7 +24,7 @@ const createJob = async ({
   mimeType,
   fileSizeBytes,
   pageCount,
-}) => {
+}, db = pool) => {
   const query = `
     INSERT INTO jobs (
       session_id,
@@ -34,7 +34,8 @@ const createJob = async ({
       file_size_bytes,
       page_count
     )
-    VALUES ($1, $2, $3, $4, $5, $6)
+    SELECT $1, $2, $3, $4, $5, $6 FROM sessions
+    WHERE id = $1 AND status = 'ACTIVE' AND expires_at > clock_timestamp()
     RETURNING ${JOB_COLUMNS};
   `;
 
@@ -47,7 +48,7 @@ const createJob = async ({
     pageCount ?? null,
   ];
 
-  const result = await pool.query(query, values);
+  const result = await db.query(query, values);
   return result.rows[0];
 };
 

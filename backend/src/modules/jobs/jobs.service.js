@@ -1,4 +1,5 @@
 const fs = require("fs/promises");
+const { constants } = require("node:fs");
 const path = require("path");
 const { randomUUID } = require("crypto");
 
@@ -11,14 +12,15 @@ const {
   emitJobDeleted,
   emitJobFailed,
 } = require("../../socket/jobSocket");
-const { getSessionById } = require("../session/session.service");
+const { assertSessionEligible, getEligibleSession } = require("../session/session.service");
+const { withSessionLock } = require("../session/session.repository");
 const { createJob, markJobDeleted } = require("./jobs.model");
 const {
   findJobById,
   findJobWithShopById,
   markPendingJobPrinted,
   markJobPrinting,
-  markJobFailed,
+  settleFailedPrint,
 } = require("./jobs.repository");
 const {
   getAvailablePrinters,
@@ -55,45 +57,54 @@ const removeUploadedFile = async (filePath) => {
   }
 };
 
-const createPrintJob = async ({ sessionId, uploadedFile }) => {
-  let job;
+const createPrintJob = async ({ sessionId, uploadedFile, isInterrupted = () => false }) => {
+  const storageKey = `sessions/${sessionId}/${uploadedFile.filename}`;
+  const finalPath = getJobFilePath(sessionId, storageKey);
+  let published = false;
+  let inserted;
+  const assertConnected = () => {
+    if (isInterrupted()) throw new AppError("Upload was interrupted", 400);
+  };
+
+  await validatePdfSignature(uploadedFile.path);
+  const pageCount = await countPdfPages(uploadedFile.path);
 
   try {
-    await validatePdfSignature(uploadedFile.path);
+    const { job } = await withSessionLock(sessionId, async (client, session) => {
+      assertSessionEligible(session);
+      assertConnected();
+      await fs.mkdir(path.dirname(finalPath), { recursive: true });
+      await fs.copyFile(uploadedFile.path, finalPath, constants.COPYFILE_EXCL);
+      published = true;
+      assertConnected();
 
-    const session = await getSessionById(sessionId);
-
-    if (!session) {
-      throw new AppError("Session not found", 404);
-    }
-
-    if (new Date(session.expires_at) < new Date()) {
-      throw new AppError("Session has expired", 410);
-    }
-
-    const pageCount = await countPdfPages(uploadedFile.path);
-
-    const originalFilename = uploadedFile.originalname;
-    const storageKey = `sessions/${sessionId}/${uploadedFile.filename}`;
-    const mimeType = uploadedFile.mimetype;
-    const fileSizeBytes = uploadedFile.size;
-
-    job = await createJob({
-      sessionId,
-      originalFilename,
-      storageKey,
-      mimeType,
-      fileSizeBytes,
-      pageCount,
-    });
+      inserted = await createJob({
+        sessionId,
+        originalFilename: uploadedFile.originalname,
+        storageKey,
+        mimeType: uploadedFile.mimetype,
+        fileSizeBytes: uploadedFile.size,
+        pageCount,
+      }, client);
+      if (!inserted) throw new AppError("Session has expired", 410);
+      return { job: inserted, shopId: session.shop_id };
+    }, ({ job, shopId }) => emitJobCreated(job, shopId));
+    return job;
   } catch (error) {
-    await removeUploadedFile(uploadedFile.path);
+    let canRemove = published && !error.sessionCommitUncertain;
+    if (published && error.sessionCommitUncertain) {
+      try {
+        canRemove = await withSessionLock(sessionId, async client => {
+          const { rowCount } = await client.query("SELECT id FROM jobs WHERE id = $1", [inserted.id]);
+          return rowCount === 0;
+        });
+      } catch {
+        logger.warn("Could not verify upload commit. Preserving document for reconciliation.");
+      }
+    }
+    if (canRemove) await removeUploadedFile(finalPath);
     throw error;
   }
-
-  emitJobCreated(job);
-
-  return job;
 };
 
 const fileExists = async (filePath) => {
@@ -115,19 +126,20 @@ const printJob = async (jobId, { printerName, copies = 1, pageRange = "all" } = 
     throw new AppError("Copies must be an integer between 1 and 20", 400);
   }
 
-  const availablePrinters = await getAvailablePrinters();
-  const printerExists = availablePrinters.some((p) => p.name === printerName);
-  if (!printerExists) {
-    throw new AppError("Selected printer is not available or unknown", 400);
-  }
-
   const existingJob = await findJobById(jobId);
   if (!existingJob) {
     throw new AppError("Job not found", 404);
   }
 
+  await getEligibleSession(existingJob.session_id);
+
   if (!["PENDING", "FAILED"].includes(existingJob.status)) {
     throw new AppError("Only pending or failed jobs can be printed", 409);
+  }
+
+  const availablePrinters = await getAvailablePrinters();
+  if (!availablePrinters.some((printer) => printer.name === printerName)) {
+    throw new AppError("Selected printer is not available or unknown", 400);
   }
 
   const isRetry = existingJob.status === "FAILED";
@@ -143,50 +155,29 @@ const printJob = async (jobId, { printerName, copies = 1, pageRange = "all" } = 
   }
 
   const filePath = getJobFilePath(existingJob.session_id, existingJob.storage_key);
-  const pathExists = await fileExists(filePath);
-  if (!pathExists) {
-    if (isRetry) {
-      logger.error({
-        event: "print_retry_failed",
-        jobId,
-        sessionId: existingJob.session_id,
-        printerName,
-        error: "Source file is missing",
-        timestamp: new Date().toISOString(),
-      }, "Print retry failed: source file is missing");
-    } else {
-      const failedJob = await markJobFailed(jobId, "Source file has been deleted or is missing.");
-      emitJobFailed(failedJob);
-    }
-    throw new AppError("Source file is missing.", 410);
-  }
-
-  const pageNumbers = parsePageRange(pageRange, existingJob.page_count);
-  let printFilePath = filePath;
-  let tempExtractPath = null;
-
-  if (pageNumbers && pageNumbers.length > 0) {
-    tempExtractPath = path.join(
-      path.dirname(filePath),
-      `extract-${Date.now()}-${randomUUID()}.pdf`
-    );
-    await extractPdfPages(filePath, tempExtractPath, pageNumbers);
-    printFilePath = tempExtractPath;
-  }
-
+  let tempExtractPath;
+  let printingJob;
   acquirePrinterLock(printerName);
-
-  const printingJob = await markJobPrinting(jobId);
-  if (!printingJob) {
-    releasePrinterLock(printerName);
-    if (tempExtractPath) await removeUploadedFile(tempExtractPath);
-    throw new AppError("Job could not be spooled", 409);
-  }
-  emitJobPrinting(printingJob);
-
   try {
+    printingJob = await withSessionLock(existingJob.session_id, async (client, session) => {
+      assertSessionEligible(session);
+      const claimed = await markJobPrinting(jobId, existingJob.session_id, client);
+      if (!claimed) await getEligibleSession(existingJob.session_id, client);
+      return claimed;
+    });
+    if (!printingJob) throw new AppError("Job could not be spooled", 409);
+    emitJobPrinting(printingJob);
+
+    if (!await fileExists(filePath)) throw new AppError("Source file is missing.", 410);
+
+    const pageNumbers = parsePageRange(pageRange, printingJob.page_count);
+    if (pageNumbers && pageNumbers.length > 0) {
+      tempExtractPath = path.join(path.dirname(filePath), `extract-${Date.now()}-${randomUUID()}.pdf`);
+      await extractPdfPages(filePath, tempExtractPath, pageNumbers);
+    }
+
     for (let i = 0; i < copyCount; i += 1) {
-      await printPdf(printFilePath, printerName);
+      await printPdf(tempExtractPath || filePath, printerName);
     }
 
     const printedJob = await markPendingJobPrinted(jobId);
@@ -211,8 +202,17 @@ const printJob = async (jobId, { printerName, copies = 1, pageRange = "all" } = 
   } catch (error) {
     logger.error({ jobId, error: error.message }, "Error during print execution");
 
-    const failedJob = await markJobFailed(jobId, error.message || "Failed to print document.");
-    emitJobFailed(failedJob);
+    if (printingJob) {
+      const settled = await withSessionLock(existingJob.session_id, (client, session) =>
+        settleFailedPrint(jobId, existingJob.session_id, error.message || "Failed to print document.",
+          session?.status === "ACTIVE" && !session.deadline_passed, client));
+      if (settled?.status === "DELETED") {
+        await removeUploadedFile(filePath);
+        emitJobDeleted(settled);
+      } else if (settled) {
+        emitJobFailed(settled);
+      }
+    }
 
     if (isRetry) {
       logger.error({
@@ -273,6 +273,8 @@ const getJobPreviewPath = async (jobId) => {
   if (!job) {
     throw new AppError("Job not found", 404);
   }
+
+  await getEligibleSession(job.session_id);
 
   if (!["PENDING", "PRINTING", "FAILED"].includes(job.status)) {
     throw new AppError("Preview is only available before printing or deletion", 409);

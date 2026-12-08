@@ -13,7 +13,7 @@ Baseline commit `ef7158211141f6ed62bbaf98bead5f64295c69f7` on `feature/beta-hard
 | PS-07 | High | Missing limits on public request paths | [Login](../backend/src/modules/auth/auth.routes.js#L19), [QR route](../backend/src/modules/shop/shop.routes.js#L30) | Open |
 | PS-08 | High | Vulnerable public backend dependencies | [Backend lockfile](../backend/package-lock.json) | Open |
 | PS-09 | Medium | Frontend and build dependency advisories | [Frontend lockfile](../frontend/package-lock.json) | Open |
-| PS-10 | High | Upload, preview, and print session eligibility | [Job service](../backend/src/modules/jobs/jobs.service.js#L58), [job claim](../backend/src/modules/jobs/jobs.repository.js#L73) | Open |
+| PS-10 | High | Upload, preview, and print session eligibility | [Job service](../backend/src/modules/jobs/jobs.service.js#L60), [preview controller](../backend/src/modules/jobs/jobs.controller.js#L73), [session transaction](../backend/src/modules/session/session.repository.js#L50) | RESOLVED |
 | PS-11 | High | PDF validation and processing bounds | [PDF utils](../backend/src/modules/jobs/pdfUtils.js#L11), [upload limits](../backend/src/middleware/upload.middleware.js#L55) | Open |
 | PS-12 | High | Invalid print options can submit the full document | [Range parser](../backend/src/modules/jobs/pdfUtils.js#L29), [print service](../backend/src/modules/jobs/jobs.service.js#L164) | Open |
 | PS-13 | High | Print attempt durability and duplicate copies | [Spool submission](../backend/src/modules/jobs/jobs.service.js#L187) | Open |
@@ -47,3 +47,17 @@ Baseline commit `ef7158211141f6ed62bbaf98bead5f64295c69f7` on `feature/beta-hard
 Deployments require a provisioned 32-byte JWT key represented as 64 hexadecimal characters, consistent across backend instances. Keep backend clocks synchronized because JWT claim validation has zero clock-skew tolerance. Key changes require operator reauthentication. Treat suspected historical credential exposure under the applicable incident and retention procedures. [Configuration and rollout](../README.md#security-notes)
 
 Native POSIX signal delivery was not verified on Windows. Power loss or uncatchable termination can prevent in-process cleanup. Use the project-scoped recovery procedure for resources with verified ownership. The pre-existing `printsafe-test-CbOeMa` directory was preserved because its ownership could not be established. [Disposable integration recovery](phase-00-baseline.md#interruptions-and-recovery)
+
+## Phase 05 and Phase 05.1 acceptance
+
+**Phase 05 and Phase 05.1: PASS. Independent acceptance: APPROVED.** The owner approved PS-10 resolution. PostgreSQL determines session eligibility before upload staging, at publication and print claim, and at preview admission. Session closure and expiry share the session row lock with publication and print claims. Preview closes the PDF handle on success, response preparation failure, stream failure, and disconnect. Inline responses encode Unicode filenames with an ASCII fallback. Creation and session close or expiry notifications use the existing event names and payloads and follow the order of committed changes within one backend process.
+
+| Verification | Result |
+|---|---|
+| Isolated PS-10 backend and syntax | Exit `0`. 56 tests passed with 0 failures, skips, or cancellations. All 67 applicable JavaScript files passed syntax checks. The checkout used the committed Phase 01 baseline with only the 17 PS-10 files applied. |
+| Consecutive disposable lifecycle runs | Both exited `0` and passed all nine scenario groups. The supervised stages took 6.581 and 6.481 seconds, and the full runs took 28.011 and 25.246 seconds. The tests verified upload and print races, preview eligibility, ordered Socket.IO notifications, and rollback behavior. |
+| Standard and Phase 01 auth integration | Both exited `0` in the isolated checkout. PostgreSQL recorded migrations 001–005 and authenticated Redis returned `PONG`. Live authentication, token and cookie lifetime checks, retired-key rejection, and demo seeding passed. |
+| Prior independent regression evidence | The combined working tree passed 58 backend tests, including the two connectivity tests outside PS-10. Frontend lint, both TypeScript checks, and the production build exited `0` in Phase 05. Frontend source and dependencies are unchanged. |
+| Owned-resource cleanup | All four isolated projects left zero containers, networks, volumes, or temporary directories. Owned fixture processes exited and their ports closed. The isolated checkout was removed. |
+
+Notification ordering is limited to one backend process. Cross-process ordering and durable replay after restart are outside PS-10. Lost commit acknowledgements and forced termination during publication were not verified. PostgreSQL transactions and filesystem cleanup are separate. Durable print recovery and purge retries remain open under their assigned issues.

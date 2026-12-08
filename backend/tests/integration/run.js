@@ -131,7 +131,7 @@ async function removeProject(docker, { project, owner }) {
     "Disposable resources remain. Use the recovery record");
 }
 
-async function runIntegration(signal, { source = process.env, exec = execute, log = console.log, auth = false } = {}) {
+async function runIntegration(signal, { source = process.env, exec = execute, log = console.log, auth = false, uploadLifecycle = false } = {}) {
   const { context, endpoint, env, docker } = await selectDocker(source, exec);
   signal.throwIfAborted();
   const workspace = await createTempDirectory();
@@ -197,9 +197,10 @@ async function runIntegration(signal, { source = process.env, exec = execute, lo
     const redis = { REDIS_URL: `redis://:${redisPassword}@127.0.0.1:${redisPort}` };
     log(await stage(checkScript, ["redis"], redis, "Redis authenticated PING"));
     signal.throwIfAborted();
-    if (auth) {
+    if (auth || uploadLifecycle) {
       const jwt = { JWT_SECRET: randomBytes(32).toString("hex"), JWT_EXPIRES_IN: "2m" };
       log(await runAuthStage({ cwd: directory, signal, log,
+        ...(uploadLifecycle ? { stageFile: path.join(__dirname, "upload-lifecycle-checks.js") } : {}),
         env: { ...childEnvironment(source), NODE_ENV: "test", ...pg, ...redis, ...jwt },
         onFixture: ({ pid, port }) => log(`Auth fixture listening on 127.0.0.1:${port} (PID ${pid}).`),
       }));
@@ -251,7 +252,8 @@ if (require.main === module) {
   withSignals(async signal => {
     if (args.length === 0) return runIntegration(signal);
     if (args.length === 1 && args[0] === "--auth") return runIntegration(signal, { auth: true });
-    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --recover <absolute-recovery-directory>]");
+    if (args.length === 1 && args[0] === "--upload-lifecycle") return runIntegration(signal, { uploadLifecycle: true });
+    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --upload-lifecycle | --recover <absolute-recovery-directory>]");
     signal.throwIfAborted();
     await recover(args[1]);
     signal.throwIfAborted();

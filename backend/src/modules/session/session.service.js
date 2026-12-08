@@ -1,5 +1,5 @@
 const { createSession: dbCreateSession, findSessionById: dbFindSessionById } = require("./session.model");
-const { markSessionExpired: dbMarkSessionExpired } = require("./session.repository");
+const { readSessionState } = require("./session.repository");
 const { isRedisActive, getRedisClient } = require("../../config/redis");
 const logger = require("../../utils/logger");
 const { getShopById } = require("../shop/shop.service");
@@ -91,14 +91,7 @@ const createSession = async (shopId) => {
   return await dbCreateSession(shopId);
 };
 
-/**
- * Marks a session as EXPIRED in PostgreSQL database and invalidates its Redis cache key.
- * Gracefully ignores Redis errors to avoid breaking the core deletion workflow.
- * @param {string} sessionId
- * @returns {Promise<Object|null>}
- */
-const expireSession = async (sessionId) => {
-  const session = await dbMarkSessionExpired(sessionId);
+const invalidateSessionCache = async (sessionId) => {
   const cacheKey = getCacheKey(sessionId);
 
   if (isRedisActive()) {
@@ -107,15 +100,30 @@ const expireSession = async (sessionId) => {
       await redisClient.del(cacheKey);
       logger.info({ event: "cache_invalidation", sessionId }, "Session cache invalidated");
     } catch (error) {
-      logger.warn(error, "Redis error during session cache invalidation. Session was still marked expired in DB.", { sessionId });
+      logger.warn(error, "Redis error during session cache invalidation", { sessionId });
     }
   }
+};
 
+const assertSessionEligible = (session) => {
+  if (!session) throw new AppError("Session not found", 404);
+  if (session.status === "CLOSED") throw new AppError("Session has been closed", 410);
+  if (session.status !== "ACTIVE" || session.deadline_passed) {
+    throw new AppError("Session has expired", 410);
+  }
+};
+
+const getEligibleSession = async (sessionId, db) => {
+  const state = await readSessionState(sessionId, db);
+  assertSessionEligible(state);
+  const { deadline_passed, ...session } = state;
   return session;
 };
 
 module.exports = {
   getSessionById,
   createSession,
-  expireSession,
+  assertSessionEligible,
+  getEligibleSession,
+  invalidateSessionCache,
 };

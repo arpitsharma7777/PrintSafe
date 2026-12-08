@@ -50,8 +50,8 @@ const resolveShopId = async (job) => {
   }
 };
 
-const emitJobCreated = (job) => {
-  resolveShopId(job).then((shopId) => emitToShop(shopId, SOCKET_EVENTS.JOB_CREATED, { job }));
+const emitJobCreated = (job, shopId) => {
+  return emitToShop(shopId, SOCKET_EVENTS.JOB_CREATED, { job });
 };
 
 const emitJobPrinted = (job) => {

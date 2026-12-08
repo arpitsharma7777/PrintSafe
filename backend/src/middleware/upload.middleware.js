@@ -1,10 +1,15 @@
-const fs = require("fs");
+const fs = require("node:fs/promises");
+const { pipeline } = require("node:stream/promises");
 const path = require("path");
 const multer = require("multer");
 const { randomUUID } = require("crypto");
 
 const AppError = require("../utils/AppError");
 const { isValidUuid, isPdfMimeType } = require("../utils/validators");
+
+const { getEligibleSession } = require("../modules/session/session.service");
+const { newUploadStagingPath } = require("../modules/jobs/fileStorage");
+const logger = require("../utils/logger");
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 
@@ -21,28 +26,50 @@ const sanitizeFilename = (filename) => {
   return `${safeName || "document"}.pdf`;
 };
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const { sessionId } = req.body;
+const discardStagedUpload = async (file) => {
+  if (!file?.path) return;
+  try {
+    await fs.unlink(file.path);
+  } catch (error) {
+    if (error.code !== "ENOENT") logger.error({ code: error.code }, "Failed to remove staged upload");
+  }
+};
 
-    if (!isValidUuid(sessionId)) {
-      return cb(new AppError("Invalid session ID format", 400));
-    }
+const stageUpload = async (req, file) => {
+  const { sessionId } = req.body;
+  if (typeof sessionId !== "string" || !isValidUuid(sessionId)) {
+    throw new AppError("A valid session ID is required before the file", 400);
+  }
 
-    const uploadDir = path.join(__dirname, "../../uploads", sessionId);
+  const session = await getEligibleSession(sessionId);
+  if (req.aborted || file.stream.destroyed) throw new AppError("Upload was interrupted", 400);
 
-    fs.mkdirSync(uploadDir, { recursive: true });
+  const stagingPath = newUploadStagingPath();
+  const handle = await fs.open(stagingPath, "wx", 0o600);
+  const stream = handle.createWriteStream();
+  try {
+    await pipeline(file.stream, stream);
+    if (req.aborted) throw new AppError("Upload was interrupted", 400);
+    return {
+      sessionId: session.id,
+      filename: `${Date.now()}-${randomUUID()}-${sanitizeFilename(file.originalname)}`,
+      path: stagingPath,
+      size: stream.bytesWritten,
+    };
+  } catch (error) {
+    await discardStagedUpload({ path: stagingPath });
+    throw error;
+  }
+};
 
-    return cb(null, uploadDir);
+const storage = {
+  _handleFile(req, file, cb) {
+    stageUpload(req, file).then(info => cb(null, info), cb);
   },
-
-  filename: (req, file, cb) => {
-    const safeFilename = sanitizeFilename(file.originalname);
-    const uniqueFilename = `${Date.now()}-${randomUUID()}-${safeFilename}`;
-
-    return cb(null, uniqueFilename);
+  _removeFile(req, file, cb) {
+    discardStagedUpload(file).then(() => cb(null), cb);
   },
-});
+};
 
 const fileFilter = (req, file, cb) => {
   if (!isPdfMimeType(file.mimetype)) {
@@ -85,4 +112,5 @@ const handlePdfUpload = (req, res, next) => {
 
 module.exports = {
   handlePdfUpload,
+  discardStagedUpload,
 };

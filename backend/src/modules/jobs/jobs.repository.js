@@ -50,7 +50,7 @@ const markPendingJobPrinted = async (jobId) => {
       printed_at = NOW(),
       updated_at = NOW()
     WHERE id = $1
-      AND status IN ('PENDING', 'PRINTING')
+      AND status = 'PRINTING'
     RETURNING ${JOB_COLUMNS};
   `;
 
@@ -70,35 +70,37 @@ const findNonDeletedJobsBySessionId = async (sessionId) => {
   return result.rows;
 };
 
-const markJobPrinting = async (jobId) => {
+const markJobPrinting = async (jobId, sessionId, db) => {
   const query = `
     UPDATE jobs
     SET
       status = 'PRINTING',
       updated_at = NOW()
     WHERE id = $1
+      AND session_id = $2
       AND status IN ('PENDING', 'FAILED')
+      AND EXISTS (SELECT 1 FROM sessions
+                  WHERE id = $2 AND status = 'ACTIVE' AND expires_at > clock_timestamp())
     RETURNING ${JOB_COLUMNS};
   `;
 
-  const result = await pool.query(query, [jobId]);
+  const result = await db.query(query, [jobId, sessionId]);
   return result.rows[0] || null;
 };
 
-const markJobFailed = async (jobId, failureReason) => {
-  const query = `
-    UPDATE jobs
-    SET
-      status = 'FAILED',
-      failed_at = NOW(),
-      failure_reason = $2,
-      updated_at = NOW()
-    WHERE id = $1
-    RETURNING ${JOB_COLUMNS};
-  `;
-
-  const result = await pool.query(query, [jobId, failureReason]);
-  return result.rows[0] || null;
+const settleFailedPrint = async (jobId, sessionId, failureReason, eligible, db) => {
+  const { rows } = await db.query(
+    `UPDATE jobs
+     SET status = CASE WHEN $4 THEN 'FAILED' ELSE 'DELETED' END,
+         failed_at = NOW(),
+         failure_reason = $3,
+         deleted_at = CASE WHEN $4 THEN deleted_at ELSE NOW() END,
+         updated_at = NOW()
+     WHERE id = $1 AND session_id = $2 AND status = 'PRINTING'
+     RETURNING ${JOB_COLUMNS}`,
+    [jobId, sessionId, failureReason, eligible]
+  );
+  return rows[0] || null;
 };
 
 module.exports = {
@@ -107,5 +109,5 @@ module.exports = {
   markPendingJobPrinted,
   findNonDeletedJobsBySessionId,
   markJobPrinting,
-  markJobFailed,
+  settleFailedPrint,
 };
