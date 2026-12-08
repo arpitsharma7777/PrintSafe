@@ -3,6 +3,7 @@ const { pipeline } = require("node:stream/promises");
 const AppError = require("../../utils/AppError");
 const { sendSuccess } = require("../../utils/apiResponse");
 const { isValidUuid } = require("../../utils/validators");
+const publicJob = require("./publicJob");
 const {
   printJob,
   deleteJob,
@@ -25,7 +26,7 @@ const getJobByIdController = async (req, res, next) => {
     }
 
     return sendSuccess(res, 200, "Job fetched successfully", {
-      job,
+      job: publicJob(job),
       serverTime: new Date().toISOString(),
     });
   } catch (error) {

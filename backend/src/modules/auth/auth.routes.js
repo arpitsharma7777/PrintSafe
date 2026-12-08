@@ -6,6 +6,7 @@ const env = require("../../config/env");
 const { getAuthConfig } = require("../../config/auth");
 const logger = require("../../utils/logger");
 const AppError = require("../../utils/AppError");
+const { loginRateLimiter } = require("../../middleware/rateLimit.middleware");
 
 const router = express.Router();
 
@@ -19,7 +20,7 @@ const cookieOptions = () => {
   };
 };
 
-router.post("/login", async (req, res, next) => {
+router.post("/login", loginRateLimiter, async (req, res, next) => {
   try {
     const { email, password } = req.body || {};
     const result = await login(email, password);

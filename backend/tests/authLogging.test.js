@@ -57,7 +57,8 @@ function runFixture(script, args, env, { executable = process.execPath, timeout 
 }
 
 test("production HTTP logs redact login, logout, request and multiple response credentials", async () => {
-  const markers = ["fixture-issued-token", "fixture-request-bearer", "fixture-request-cookie", "fixture-extra-cookie"];
+  const markers = ["fixture-issued-token", "fixture-request-bearer", "fixture-request-cookie",
+    "fixture-extra-cookie", "fixture-cancellation-marker"];
   const script = `
     const mark = phase => require('node:fs').writeSync(2,
       'fixture-phase ' + phase + ' ' + Math.round(process.uptime() * 1000) + '\\n');
@@ -65,7 +66,7 @@ test("production HTTP logs redact login, logout, request and multiple response c
     const assert = require('node:assert/strict');
     const http = require('node:http');
     const { once } = require('node:events');
-    const [token, bearer, cookie, extra] = JSON.parse(process.argv[1]);
+    const [token, bearer, cookie, extra, grant] = JSON.parse(process.argv[1]);
     const auth = require('./src/modules/auth/auth.service');
     mark('auth-loaded');
     auth.login = async () => ({ token, operator: { id: 'fixture' }, shop: null });
@@ -75,6 +76,7 @@ test("production HTTP logs redact login, logout, request and multiple response c
     const server = http.createServer((req, res) => {
       res.setHeader('X-Fixture-Metadata', 'preserved');
       if (req.url === '/api/auth/login') res.setHeader('Set-Cookie', ['fixture_extra=' + extra]);
+      if (req.url === '/api/auth/me') res.setHeader('Location', '/#cancel=' + grant);
       app(req, res);
     });
     (async () => {
@@ -83,7 +85,12 @@ test("production HTTP logs redact login, logout, request and multiple response c
         await once(server, 'listening');
         mark('listening');
         const base = 'http://127.0.0.1:' + server.address().port;
-        const headers = { Authorization: 'Bearer ' + bearer, Cookie: 'printsafe_token=' + cookie };
+        const headers = {
+          Authorization: 'Bearer ' + bearer,
+          Cookie: 'printsafe_token=' + cookie,
+          Origin: 'http://localhost:5173',
+          'X-PrintSafe-Cancel': grant,
+        };
         const login = await fetch(base + '/api/auth/login', { method: 'POST', headers });
         assert.equal(login.status, 200);
         assert.equal(login.headers.getSetCookie().length, 2);
@@ -119,6 +126,8 @@ test("production HTTP logs redact login, logout, request and multiple response c
     assert.ok(record, `Expected ${route} response log`);
     assert.equal(record.req.headers.authorization, "[Redacted]");
     assert.equal(record.req.headers.cookie, "[Redacted]");
+    assert.equal(record.req.headers["x-printsafe-cancel"], "[Redacted]");
+    if (route === "me") assert.equal(record.res.headers.location, "[Redacted]");
     assert.equal(record.res.headers["x-fixture-metadata"], "preserved");
     assert.ok(Number.isFinite(record.responseTime));
     if (route !== "me") assert.equal(record.res.headers["set-cookie"], "[Redacted]");

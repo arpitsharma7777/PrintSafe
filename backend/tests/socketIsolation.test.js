@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("http");
+const net = require("node:net");
+const { once } = require("node:events");
 const { randomBytes } = require("node:crypto");
 const { io: ioClient } = require("socket.io-client");
 
@@ -16,6 +18,7 @@ const {
   verifySocketToken,
 } = require("../src/socket/socket");
 const { emitToShop } = require("../src/socket/jobSocket");
+const fixtureConnections = new WeakMap();
 
 const OPERATORS = {
   "op-a": { id: "op-a", shop_id: "shop-a", email: "a@shop.test", name: "Op A", is_active: true },
@@ -65,22 +68,31 @@ const onceConnected = (socket, timeoutMs = 2000) =>
 /** Connect and wait for auto-join without racing shop:joined emission. */
 const connectAndJoin = async (url, token) => {
   const client = connectClient(url, token);
-  const joinedPromise = waitFor(client, "shop:joined", 3000);
-  await onceConnected(client);
-  const joined = await joinedPromise;
-  return { client, joined };
+  try {
+    const [, joined] = await Promise.all([onceConnected(client), waitFor(client, "shop:joined", 3000)]);
+    return { client, joined };
+  } catch (error) {
+    client.disconnect();
+    throw error;
+  }
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const createTestServer = async (deps = {}) => {
   const server = http.createServer();
+  const connections = new Set();
+  fixtureConnections.set(server, connections);
+  server.on("connection", connection => {
+    connections.add(connection);
+    connection.once("close", () => connections.delete(connection));
+  });
   const io = initSocket(server, {
     loadOperatorById,
-    corsOrigin: true,
     ...deps,
   });
-  await new Promise((resolve) => server.listen(0, resolve));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
   const { port } = server.address();
   return { server, io, url: `http://127.0.0.1:${port}` };
 };
@@ -90,9 +102,21 @@ const shutdown = async (server, clients = []) => {
     c.removeAllListeners();
     c.disconnect();
   }
-  await closeSocket();
-  await new Promise((resolve) => server.close(resolve));
+  const stopped = closeSocket();
+  for (const connection of fixtureConnections.get(server)) connection.destroy();
+  await stopped;
 };
+
+test("test fixture shutdown closes its owned idle TCP connections", { timeout: 5000 }, async t => {
+  const { server } = await createTestServer();
+  const accepted = once(server, "connection");
+  const client = net.connect(server.address().port, "127.0.0.1");
+  t.after(() => client.destroy());
+  const closed = once(client, "close");
+  await accepted;
+  await shutdown(server);
+  await closed;
+});
 
 test("extractToken reads handshake.auth.token and Bearer headers", () => {
   assert.equal(extractToken({ auth: { token: "abc" } }), "abc");

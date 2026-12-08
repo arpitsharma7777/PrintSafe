@@ -15,7 +15,6 @@ export interface Job {
   id: string;
   session_id: string;
   file_name: string;
-  storage_key: string;
   file_size: number;
   page_count: number | null;
   status: JobStatus;
@@ -62,8 +61,6 @@ export interface RawJob {
   id: string;
   session_id: string;
   original_filename: string;
-  storage_key: string;
-  mime_type: string;
   file_size_bytes: string | number;
   status: string;
   page_count?: number | null;

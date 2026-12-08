@@ -31,6 +31,10 @@ npm run db:seed
 npm run dev
 ```
 
+Set `FRONTEND_URL` and `PUBLIC_BACKEND_URL` to the externally visible HTTP or HTTPS URLs. The API and browser Socket.IO handshake allow exactly those origins. Browser writes must use an allowed origin. CLI and server clients can send writes without an Origin header by using bearer authentication without the operator cookie.
+
+Public limits per client IP include 15 sign-in attempts per 15 minutes, 120 public reads or cancellation requests per minute, and 30 QR image requests per minute. QR session creation shares the existing session creation limit. Rate limits use Redis when connected and fall back to per-process memory during outages. Express uses the direct peer IP unless trusted proxy handling is explicitly configured for the deployment.
+
 `npm run db:seed` normally creates only the local demo shop. To create a demo operator, explicitly select `NODE_ENV=development` or `test`, set `SEED_DEMO_OPERATOR=true`, and supply your own `OPERATOR_EMAIL` and `OPERATOR_PASSWORD`. Generate the demo password locally:
 
 ```sh
@@ -79,9 +83,14 @@ From the repository root, run `node backend/tests/integration/run.js --auth` to 
 - `GET /api/jobs/history` — operator history with filters/pagination
 - `PATCH /api/jobs/:jobId/print` — print with required `printerName`, `copies`, and `pageRange`
 - `PATCH /api/jobs/:jobId/delete` — mark the job deleted and queue file removal
-- `PATCH /api/sessions/:sessionId/close` — close the session and queue eligible document removal
-- `GET/PATCH /api/shops/:shopSlug/profile`, `PATCH /api/shops/:shopSlug/settings`
+- `PATCH /api/sessions/:sessionId/close` — close the session and queue eligible document removal. Customers send the new session's `data.cancellationGrant` as `X-PrintSafe-Cancel`. An authenticated operator may close a session in their own shop.
+- `GET /api/shops/:shopSlug/profile` and `GET /api/shops/by-id/:shopId/profile` — public shop directory summary
+- `GET /api/shops/:shopSlug/operator-profile`, `PATCH /api/shops/:shopSlug/profile`, `PATCH /api/shops/:shopSlug/settings` — operator's own shop
 - `GET /api/shops/:shopSlug/qr` — QR PNG
+
+Uploads must be readable, unencrypted PDFs of at most 10 MB and 500 pages. PrintSafe validates the document before publication and checks the source again before printing. Each backend process runs up to two PDF workers at a time with a ten-second deadline per task.
+
+QR session creation passes the cancellation grant in the frontend URL fragment. The browser removes it from the address bar and keeps it in that tab's session storage. Treat the grant as a credential. Public session reads and job status links omit it. Sessions opened before deployment or key rotation remain closable by their shop operator.
 - Socket rooms: `shop:{shopId}` with events `job:created|printing|printed|deleted|failed`
 
 ### Print request settings

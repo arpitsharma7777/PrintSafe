@@ -1,7 +1,7 @@
 const { Server } = require("socket.io");
 const { getAuthConfig, verifyOperatorToken } = require("../config/auth");
 const pool = require("../config/db");
-const env = require("../config/env");
+const { allowCorsOrigin, isAllowedOrigin } = require("../config/browserOrigins");
 const logger = require("../utils/logger");
 
 let io = null;
@@ -81,13 +81,15 @@ const verifySocketToken = async (
 const initSocket = (httpServer, deps = {}) => {
   getAuthConfig();
   const loadOperatorById = deps.loadOperatorById || defaultLoadOperatorById;
-  const corsOrigin = deps.corsOrigin !== undefined ? deps.corsOrigin : (env.frontendUrl || true);
-
   io = new Server(httpServer, {
     cors: {
-      origin: corsOrigin,
-      methods: ["GET", "POST", "PATCH"],
+      origin: allowCorsOrigin,
+      methods: ["GET", "POST"],
       credentials: true,
+    },
+    allowRequest: (request, callback) => {
+      const { origin } = request.headers;
+      callback(null, origin === undefined || isAllowedOrigin(origin));
     },
   });
 

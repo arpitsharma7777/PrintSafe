@@ -5,9 +5,11 @@ const { BATCH_SIZE, enqueueSource, tryPurge } = require("../cleanup/purge.servic
 const { withSessionLock } = require("./session.repository");
 const { invalidateSessionCache } = require("./session.service");
 
-const endSession = async (sessionId, status) => {
+const endSession = async (sessionId, status, shopId) => {
   const { session, artifacts = [] } = await withSessionLock(sessionId, async (client, state) => {
-    if (!state) return { session: null, jobs: [] };
+    if (!state || (shopId !== undefined && state.shop_id !== shopId)) {
+      return { session: null, jobs: [] };
+    }
     const { deadline_passed, ...session } = state;
     if (session.status !== "ACTIVE" || (status === "EXPIRED" && !deadline_passed)) {
       return { session, jobs: [] };
@@ -47,7 +49,7 @@ const endSession = async (sessionId, status) => {
   return session;
 };
 
-const closeSession = (sessionId) => endSession(sessionId, "CLOSED");
+const closeSession = (sessionId, shopId) => endSession(sessionId, "CLOSED", shopId);
 const expireSession = (sessionId) => endSession(sessionId, "EXPIRED");
 
 module.exports = { closeSession, expireSession };

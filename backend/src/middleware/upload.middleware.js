@@ -12,7 +12,7 @@ const { newUploadStagingPath, STAGING_ROOT } = require("../modules/jobs/fileStor
 const { handoffArtifact } = require("../modules/cleanup/purge.service");
 const logger = require("../utils/logger");
 
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+const { MAX_PDF_BYTES } = require("../modules/jobs/pdfProcessing");
 
 const sanitizeFilename = (filename) => {
   const baseName = path.basename(filename);
@@ -84,8 +84,11 @@ const uploadPdf = multer({
   storage,
   fileFilter,
   limits: {
-    fileSize: MAX_FILE_SIZE_BYTES,
+    fileSize: MAX_PDF_BYTES,
     files: 1,
+    fields: 2,
+    fieldSize: 1024,
+    parts: 3,
   },
 }).single("file");
 

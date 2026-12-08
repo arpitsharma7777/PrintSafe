@@ -14,7 +14,7 @@ const fixtureDiagnostics = new Set([
   "fixture-bootstrap", "fixture-entry-loading-started", "fixture-entry-loading-completed",
   "application-module-loading-started", "application-module-loading-completed",
   "redis-connection-started", "redis-connection-completed", "http-listener-started",
-  "http-listening", "readiness-ipc-sent",
+  "http-listening",
 ]);
 
 function isDiagnosticChannel(message) {
@@ -191,6 +191,8 @@ async function runAuthStage({ cwd, env, signal, onFixture = () => {}, onFixtureS
         onFixtureStart(owned);
         const port = await waitForFixtureReady(fixture, startupMs);
         if (!stopping) {
+          // The validated message confirms the send before the stage can stop the fixture.
+          report("readiness-ipc-sent");
           report("readiness-ipc-received");
           ready = true;
           readinessCount += 1;

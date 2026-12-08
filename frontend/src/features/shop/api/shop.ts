@@ -8,7 +8,7 @@ export const useShopProfile = (shopSlug: string | undefined) => {
     queryFn: async () => {
       if (!shopSlug) throw new Error("Shop slug is required");
       const response = await apiClient.get<ApiResponse<{ shop: Shop }>>(
-        `/shops/${shopSlug}/profile`
+        `/shops/${shopSlug}/operator-profile`
       );
       return response.data.data.shop;
     },
@@ -60,12 +60,7 @@ export const useLogin = () => {
       });
       return response.data.data;
     },
-    onSuccess: (data) => {
-      localStorage.setItem("printsafe_token", data.token);
-      localStorage.setItem("printsafe_operator", JSON.stringify(data.operator));
-      localStorage.setItem("printsafe_shop", JSON.stringify(data.shop));
-      queryClient.clear();
-    },
+    onSuccess: () => queryClient.clear(),
   });
 };
 

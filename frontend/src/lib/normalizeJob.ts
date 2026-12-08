@@ -8,7 +8,6 @@ export const normalizeJob = (rawJob: RawJob): Job => {
     id: rawJob.id,
     session_id: rawJob.session_id,
     file_name: rawJob.original_filename,
-    storage_key: rawJob.storage_key,
     file_size: Number(rawJob.file_size_bytes),
     page_count:
       typeof rawJob.page_count === "number" && rawJob.page_count > 0

@@ -49,7 +49,7 @@ const findShopById = async (id) => {
   return result.rows[0] || null;
 };
 
-const updateShopProfile = async (slug, { name, phone, address }) => {
+const updateShopProfile = async (shopId, { name, phone, address }) => {
   const query = `
     UPDATE shops
     SET
@@ -57,23 +57,23 @@ const updateShopProfile = async (slug, { name, phone, address }) => {
       phone = COALESCE($3, phone),
       address = COALESCE($4, address),
       updated_at = NOW()
-    WHERE slug = $1
+    WHERE id = $1
     RETURNING ${SHOP_COLUMNS};
   `;
-  const result = await pool.query(query, [slug, name ?? null, phone ?? null, address ?? null]);
+  const result = await pool.query(query, [shopId, name ?? null, phone ?? null, address ?? null]);
   return result.rows[0] || null;
 };
 
-const updateShopSettings = async (slug, settingsPatch) => {
+const updateShopSettings = async (shopId, settingsPatch) => {
   const query = `
     UPDATE shops
     SET
       settings = COALESCE(settings, '{}'::jsonb) || $2::jsonb,
       updated_at = NOW()
-    WHERE slug = $1
+    WHERE id = $1
     RETURNING ${SHOP_COLUMNS};
   `;
-  const result = await pool.query(query, [slug, JSON.stringify(settingsPatch || {})]);
+  const result = await pool.query(query, [shopId, JSON.stringify(settingsPatch || {})]);
   return result.rows[0] || null;
 };
 

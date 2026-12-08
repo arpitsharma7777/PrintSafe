@@ -4,7 +4,9 @@ const AppError = require("../../utils/AppError");
 const { isValidUuid } = require("../../utils/validators");
 const { createSession, getEligibleSession } = require("./session.service");
 const { closeSession } = require("./session.close.service");
-const { sessionRateLimiter } = require("../../middleware/rateLimit.middleware");
+const { sessionRateLimiter, publicReadRateLimiter } = require("../../middleware/rateLimit.middleware");
+const { requireAuth } = require("../../middleware/auth.middleware");
+const { createCancellationGrant, hasCancellationGrant } = require("./cancellationGrant");
 
 const router = express.Router();
 
@@ -22,15 +24,17 @@ router.post("/", sessionRateLimiter, async (req, res, next) => {
 
     const session = await createSession(shopId);
 
+    res.setHeader("Cache-Control", "no-store");
     return sendSuccess(res, 201, "Session created successfully", {
       session,
+      cancellationGrant: createCancellationGrant(session.id),
     });
   } catch (error) {
     return next(error);
   }
 });
 
-router.get("/:sessionId", async (req, res, next) => {
+router.get("/:sessionId", publicReadRateLimiter, async (req, res, next) => {
   try {
     const { sessionId } = req.params;
 
@@ -49,15 +53,10 @@ router.get("/:sessionId", async (req, res, next) => {
   }
 });
 
-router.patch("/:sessionId/close", async (req, res, next) => {
+async function respondToClosure(req, res, next) {
   try {
-    const { sessionId } = req.params;
-
-    if (!isValidUuid(sessionId)) {
-      throw new AppError("Invalid session ID format", 400);
-    }
-
-    const closed = await closeSession(sessionId);
+    const shopId = req.operator ? req.operator.shop_id ?? null : undefined;
+    const closed = await closeSession(req.params.sessionId, shopId);
     if (!closed) {
       throw new AppError("Session not found", 404);
     }
@@ -68,6 +67,17 @@ router.patch("/:sessionId/close", async (req, res, next) => {
   } catch (error) {
     return next(error);
   }
-});
+}
+
+router.patch("/:sessionId/close", publicReadRateLimiter, (req, res, next) => {
+  const { sessionId } = req.params;
+  if (!isValidUuid(sessionId)) return next(new AppError("Invalid session ID format", 400));
+  const grant = req.get("x-printsafe-cancel");
+  if (grant === undefined) return requireAuth(req, res, next);
+  if (!hasCancellationGrant(sessionId, grant)) {
+    return next(new AppError("Invalid session cancellation grant", 403));
+  }
+  return next();
+}, respondToClosure);
 
 module.exports = router;

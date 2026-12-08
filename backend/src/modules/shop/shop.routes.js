@@ -1,12 +1,15 @@
 const express = require("express");
 const QRCode = require("qrcode");
-const { getShopBySlug, updateShopProfile, updateShopSettings } = require("./shop.service");
+const { getShopById, getShopBySlug, updateShopProfile, updateShopSettings } = require("./shop.service");
+const publicShop = require("./publicShop");
 const { createSession } = require("../session/session.service");
-const { requireAuth, requireShopAccess } = require("../../middleware/auth.middleware");
+const { createCancellationGrant } = require("../session/cancellationGrant");
+const { requireAuth, requireShopSlugAccess } = require("../../middleware/auth.middleware");
 const env = require("../../config/env");
 const logger = require("../../utils/logger");
 const AppError = require("../../utils/AppError");
 const { sendSuccess } = require("../../utils/apiResponse");
+const { sessionRateLimiter, publicReadRateLimiter, qrRateLimiter } = require("../../middleware/rateLimit.middleware");
 
 const router = express.Router();
 
@@ -27,7 +30,7 @@ const normalizeShop = (shop) => {
   return Object.assign({}, shop, { settings: settings || {} });
 };
 
-router.get("/:shopSlug", async (req, res, next) => {
+router.get("/:shopSlug", sessionRateLimiter, async (req, res, next) => {
   try {
     const { shopSlug } = req.params;
 
@@ -45,35 +48,47 @@ router.get("/:shopSlug", async (req, res, next) => {
     const session = await createSession(shop.id);
     logger.info({ shopSlug, sessionId: session.id }, "QR Scan successful: Created session");
 
-    return res.redirect(env.frontendUrl + "/session/" + session.id);
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    return res.redirect(env.frontendUrl.replace(/\/$/, "") + "/session/" + session.id +
+      "#cancel=" + createCancellationGrant(session.id));
   } catch (error) {
     logger.error(error, "Error during QR session redirection");
     return res.redirect(env.frontendUrl + "/error?message=Internal%20server%20error");
   }
 });
 
-router.get("/:shopSlug/profile", async (req, res, next) => {
+router.get("/:shopSlug/profile", publicReadRateLimiter, async (req, res, next) => {
   try {
     const shop = await getShopBySlug(req.params.shopSlug);
     if (!shop) {
       throw new AppError("Shop not found", 404);
     }
+    return sendSuccess(res, 200, "Shop fetched successfully", { shop: publicShop(shop) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get("/:shopSlug/operator-profile", requireAuth, requireShopSlugAccess, async (req, res, next) => {
+  try {
+    const shop = await getShopById(req.shop.id);
+    if (!shop) throw new AppError("Shop not found", 404);
     return sendSuccess(res, 200, "Shop fetched successfully", { shop: normalizeShop(shop) });
   } catch (error) {
     return next(error);
   }
 });
 
-router.patch("/:shopSlug/profile", requireAuth, requireShopAccess, async (req, res, next) => {
+router.patch("/:shopSlug/profile", requireAuth, requireShopSlugAccess, async (req, res, next) => {
   try {
-    const { shopSlug } = req.params;
     const { name, phone, address } = req.body || {};
 
     if (!name && phone === undefined && address === undefined) {
       throw new AppError("No profile fields provided", 400);
     }
 
-    const shop = await updateShopProfile(shopSlug, { name, phone, address });
+    const shop = await updateShopProfile(req.shop.id, { name, phone, address });
     if (!shop) {
       throw new AppError("Shop not found", 404);
     }
@@ -84,9 +99,8 @@ router.patch("/:shopSlug/profile", requireAuth, requireShopAccess, async (req, r
   }
 });
 
-router.patch("/:shopSlug/settings", requireAuth, requireShopAccess, async (req, res, next) => {
+router.patch("/:shopSlug/settings", requireAuth, requireShopSlugAccess, async (req, res, next) => {
   try {
-    const { shopSlug } = req.params;
     const { preferredPrinter } = req.body || {};
 
     const settingsPatch = {};
@@ -100,7 +114,7 @@ router.patch("/:shopSlug/settings", requireAuth, requireShopAccess, async (req, 
       settingsPatch.preferredPrinter = preferredPrinter;
     }
 
-    const shop = await updateShopSettings(shopSlug, settingsPatch);
+    const shop = await updateShopSettings(req.shop.id, settingsPatch);
     if (!shop) {
       throw new AppError("Shop not found", 404);
     }
@@ -111,7 +125,7 @@ router.patch("/:shopSlug/settings", requireAuth, requireShopAccess, async (req, 
   }
 });
 
-router.get("/:shopSlug/qr", async (req, res, next) => {
+router.get("/:shopSlug/qr", qrRateLimiter, async (req, res, next) => {
   try {
     const { shopSlug } = req.params;
 

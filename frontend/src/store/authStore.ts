@@ -6,6 +6,7 @@ interface AuthState {
   operator: Operator | null;
   shop: Shop | null;
   isLoading: boolean;
+  identityVerified: boolean;
   setAuth: (payload: { token: string; operator: Operator; shop: Shop }) => void;
   setShop: (shop: Shop) => void;
   clearAuth: () => void;
@@ -17,17 +18,26 @@ const TOKEN_KEY = "printsafe_token";
 const OPERATOR_KEY = "printsafe_operator";
 const SHOP_KEY = "printsafe_shop";
 
+function readIdentity<T>(key: string): T | null {
+  try {
+    return JSON.parse(localStorage.getItem(key) || "null");
+  } catch {
+    return null;
+  }
+}
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   token: localStorage.getItem(TOKEN_KEY),
-  operator: JSON.parse(localStorage.getItem(OPERATOR_KEY) || "null"),
-  shop: JSON.parse(localStorage.getItem(SHOP_KEY) || "null"),
+  operator: readIdentity<Operator>(OPERATOR_KEY),
+  shop: readIdentity<Shop>(SHOP_KEY),
   isLoading: false,
+  identityVerified: false,
 
   setAuth: ({ token, operator, shop }) => {
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(OPERATOR_KEY, JSON.stringify(operator));
     localStorage.setItem(SHOP_KEY, JSON.stringify(shop));
-    set({ token, operator, shop });
+    set({ token, operator, shop, isLoading: false, identityVerified: true });
   },
 
   setShop: (shop) => {
@@ -39,12 +49,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(OPERATOR_KEY);
     localStorage.removeItem(SHOP_KEY);
-    set({ token: null, operator: null, shop: null });
+    set({ token: null, operator: null, shop: null, isLoading: false, identityVerified: false });
   },
 
   hydrate: async () => {
-    const token = get().token || localStorage.getItem(TOKEN_KEY);
-    if (!token) return;
+    const { token, isLoading } = get();
+    if (!token || isLoading) return;
 
     set({ isLoading: true });
     try {
@@ -53,22 +63,25 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         data: { operator: Operator; shop: Shop };
       }>("/auth/me");
       const { operator, shop } = response.data.data;
-      localStorage.setItem(OPERATOR_KEY, JSON.stringify(operator));
-      localStorage.setItem(SHOP_KEY, JSON.stringify(shop));
-      set({ token, operator, shop, isLoading: false });
+      if (get().token !== token) return;
+      if (!operator || !shop?.slug || operator.shop_id !== shop.id) {
+        get().clearAuth();
+        return;
+      }
+      get().setAuth({ token, operator, shop });
     } catch {
-      get().clearAuth();
-      set({ isLoading: false });
+      if (get().token === token) get().clearAuth();
     }
   },
 
   logout: async () => {
+    const { token } = get();
     try {
       const { apiClient } = await import("../lib/apiClient");
       await apiClient.post("/auth/logout");
     } catch {
       // ignore network errors on logout
     }
-    get().clearAuth();
+    if (get().token === token) get().clearAuth();
   },
 }));

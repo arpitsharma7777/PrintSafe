@@ -5,16 +5,16 @@ Baseline commit `ef7158211141f6ed62bbaf98bead5f64295c69f7` on `feature/beta-hard
 | ID | Severity | Finding | Code anchor | Status |
 |---|---|---|---|---|
 | PS-01 | Critical | JWT signing fallback and preset seed credentials | [Auth configuration](../backend/src/config/auth.js), [seed](../backend/db/seed.js#L4), [live regression checks](../backend/tests/integration/auth-checks.js) | RESOLVED |
-| PS-02 | High | Shop authorization can resolve a different shop from the update target | [Shop authorization](../backend/src/middleware/auth.middleware.js#L50), [shop updates](../backend/src/modules/shop/shop.repository.js#L52) | Open |
-| PS-03 | High | Credentialed CORS and browser mutation protections | [Express](../backend/src/app.js#L26), [auth cookies](../backend/src/modules/auth/auth.routes.js#L9) | Open |
+| PS-02 | High | Shop authorization can resolve a different shop from the update target | [Shop authorization](../backend/src/middleware/auth.middleware.js#L50), [shop updates](../backend/src/modules/shop/shop.repository.js#L52) | RESOLVED |
+| PS-03 | High | Credentialed CORS and browser mutation protections | [Express](../backend/src/app.js#L26), [auth cookies](../backend/src/modules/auth/auth.routes.js#L9) | RESOLVED |
 | PS-04 | High | Operator session and socket revocation | [Auth routes](../backend/src/modules/auth/auth.routes.js#L19), [socket handshake](../backend/src/socket/socket.js#L94) | Open |
-| PS-05 | High | Public job and shop metadata exposure | [Job routes](../backend/src/modules/jobs/jobs.routes.js#L48), [job columns](../backend/src/modules/jobs/jobs.model.js#L3) | Open |
-| PS-06 | High | Customer session cancellation authority | [Session routes](../backend/src/modules/session/session.routes.js#L64) | Open |
-| PS-07 | High | Missing limits on public request paths | [Login](../backend/src/modules/auth/auth.routes.js#L19), [QR route](../backend/src/modules/shop/shop.routes.js#L30) | Open |
+| PS-05 | High | Public job and shop metadata exposure | [Job routes](../backend/src/modules/jobs/jobs.routes.js#L48), [job columns](../backend/src/modules/jobs/jobs.model.js#L3) | RESOLVED |
+| PS-06 | High | Customer session cancellation authority | [Session routes](../backend/src/modules/session/session.routes.js#L64) | RESOLVED |
+| PS-07 | High | Missing limits on public request paths | [Login](../backend/src/modules/auth/auth.routes.js#L19), [QR route](../backend/src/modules/shop/shop.routes.js#L30) | RESOLVED |
 | PS-08 | High | Vulnerable public backend dependencies | [Backend lockfile](../backend/package-lock.json) | PARTIAL |
 | PS-09 | Medium | Frontend and build dependency advisories | [Frontend lockfile](../frontend/package-lock.json) | PARTIAL |
 | PS-10 | High | Upload, preview, and print session eligibility | [Job service](../backend/src/modules/jobs/jobs.service.js#L60), [preview controller](../backend/src/modules/jobs/jobs.controller.js#L73), [session transaction](../backend/src/modules/session/session.repository.js#L50) | RESOLVED |
-| PS-11 | High | PDF validation and processing bounds | [PDF utils](../backend/src/modules/jobs/pdfUtils.js#L11), [upload limits](../backend/src/middleware/upload.middleware.js#L55) | Open |
+| PS-11 | High | PDF validation and processing bounds | [PDF utils](../backend/src/modules/jobs/pdfUtils.js#L11), [upload limits](../backend/src/middleware/upload.middleware.js#L55) | RESOLVED |
 | PS-12 | High | Invalid print options can submit the full document | [Range parser](../backend/src/modules/jobs/pdfUtils.js#L29), [print service](../backend/src/modules/jobs/jobs.service.js#L164) | RESOLVED |
 | PS-13 | High | Print attempt durability and duplicate copies | [Spool submission](../backend/src/modules/jobs/jobs.service.js#L187) | Open |
 | PS-14 | High | Deletion races and printer-lock ownership | [Failure update](../backend/src/modules/jobs/jobs.repository.js#L88), [printer lock](../backend/src/modules/printer/printer.service.js#L51) | Open |
@@ -25,7 +25,7 @@ Baseline commit `ef7158211141f6ed62bbaf98bead5f64295c69f7` on `feature/beta-hard
 | PS-19 | Medium | Schema constraints and legacy migration assumptions | [Migration runner](../backend/db/migrate.js#L25), [legacy backfill](../backend/db/migrations/003_add_shop_id_to_sessions.sql#L1) | Open |
 | PS-20 | Medium | Queue, event, and cleanup scalability | [Queue and history queries](../backend/src/modules/jobs/jobs.model.js#L54), [cleanup worker](../backend/src/modules/cleanup/cleanup.worker.js#L10) | Open |
 | PS-21 | Medium | Customer cancellation and job status accuracy | [Live status](../frontend/src/pages/LiveStatusPage.tsx#L204), [customer cancel](../frontend/src/pages/SessionEntryPage.tsx#L150) | Open |
-| PS-22 | Medium | Dashboard shop context and real-time identity | [Queue page](../frontend/src/pages/QueuePage.tsx#L33), [socket provider](../frontend/src/sockets/SocketProvider.tsx#L6) | Open |
+| PS-22 | Medium | Dashboard shop context and real-time identity | [Queue page](../frontend/src/pages/QueuePage.tsx#L33), [socket provider](../frontend/src/sockets/SocketProvider.tsx#L6) | RESOLVED |
 | PS-23 | Medium | Responsive layout, keyboard access, and progress feedback | [Dashboard layout](../frontend/src/pages/QueuePage.tsx#L202), [upload control](../frontend/src/components/shared/UploadDropzone.tsx#L113) | Open |
 | PS-24 | Medium | Frontend bundle size and overlapping code paths | [Router](../frontend/src/router.tsx#L1), [job model](../backend/src/modules/jobs/jobs.model.js#L189) | Open |
 | PS-25 | Medium | Integration and release coverage | [Backend tests](../backend/tests/), [frontend scripts](../frontend/package.json#L6) | Open |
@@ -117,3 +117,9 @@ The late-fetch blob URL cleanup gap remains unresolved. Browser coverage used sy
 ## Batch 1 dependency stabilization
 
 Backend production audit returned zero findings after the compatible updates. The backend development watcher now uses Node watch mode on the supported Node version. The full backend audit and both frontend audits still report one upstream advisory, GHSA-37g9-w4hg-h9qr, across three npm package entries. An upstream Socket.IO client dependency constraint still selects an affected Node `ws` version. No dependency override or client downgrade was applied. PS-08 and PS-09 remain PARTIAL. [Verification and limitations](audit-verification.md#batch-1)
+
+## Batch 2 security and privacy acceptance
+
+PS-02 scopes shop writes and history to canonical authenticated shop IDs. PS-03 enforces the configured browser origins for CORS, mutations, and Socket.IO. PS-05 allowlists public responses and moves full shop settings behind operator authorization. PS-06 requires a cancellation grant or authenticated shop ownership. PS-07 adds limits at public entry points. PS-11 bounds PDF processing before publication and print. PS-22 verifies operator identity before showing dashboard data and reconnects Socket.IO on identity changes.
+
+The final parallel backend suite passed 83 tests. The two consecutive lifecycle runs passed 29 groups each. Frontend checks and the stock-build browser workflows passed. PS-04 server-side operator session and socket revocation remains OPEN. [Verification and limitations](audit-verification.md#batch-2)

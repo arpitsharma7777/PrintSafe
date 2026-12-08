@@ -159,6 +159,9 @@ if (process.argv[2] === "stage") {
         "fixture-shutdown-started", "fixture-child-exit-confirmed"]) {
         assert.ok(lines.some(line => line.includes(`fixture ${number} (${purpose}) ${event} (`)), event);
       }
+      const milestone = name => lines.findIndex(line => line.includes(`fixture ${number} (${purpose}) ${name} (`));
+      assert.ok(milestone("readiness-ipc-sent") < milestone("readiness-ipc-received"));
+      assert.ok(milestone("readiness-ipc-received") < milestone("fixture-shutdown-started"));
     }
     assert.ok(lines.some(line => line.includes("auth-stage-output-drain completed")));
     for (const info of owned) await assertGone(info);

@@ -15,16 +15,17 @@ const {
   getJobPreviewController,
 } = require("./jobs.controller");
 const { createPrintJob } = require("./jobs.service");
-const { jobRateLimiter } = require("../../middleware/rateLimit.middleware");
+const publicJob = require("./publicJob");
+const { jobRateLimiter, publicReadRateLimiter } = require("../../middleware/rateLimit.middleware");
 const {
   requireAuth,
-  requireShopAccess,
+  requireShopHistoryAccess,
   requireJobShopAccess,
 } = require("../../middleware/auth.middleware");
 
 const router = express.Router();
 
-router.get("/history", requireAuth, requireShopAccess, async (req, res, next) => {
+router.get("/history", requireAuth, requireShopHistoryAccess, async (req, res, next) => {
   try {
     const shopId = req.operator.shop_id;
     const { status, from, to, search, page, limit } = req.query;
@@ -46,32 +47,28 @@ router.get("/history", requireAuth, requireShopAccess, async (req, res, next) =>
 });
 
 // Public: list jobs for a customer session (no operator auth)
-router.get("/session/:sessionId", async (req, res, next) => {
+router.get("/session/:sessionId", publicReadRateLimiter, listCustomerJobs);
+
+// Operator queue (auth required) OR public session file list via ?sessionId=
+async function listCustomerJobs(req, res, next) {
   try {
-    const { sessionId } = req.params;
-    if (!isValidUuid(sessionId)) {
+    const sessionId = req.params.sessionId ?? req.query.sessionId;
+    if (typeof sessionId !== "string" || !isValidUuid(sessionId)) {
       throw new AppError("Invalid session ID format", 400);
     }
     const jobs = await getJobsBySessionId(sessionId);
-    return sendSuccess(res, 200, "Jobs fetched successfully", { jobs });
+    return sendSuccess(res, 200, "Jobs fetched successfully", { jobs: jobs.map(publicJob) });
   } catch (error) {
     return next(error);
   }
-});
+}
 
-// Operator queue (auth required) OR public session file list via ?sessionId=
 router.get("/", async (req, res, next) => {
   try {
     const { shopId, sessionId } = req.query;
-
     if (sessionId) {
-      if (!isValidUuid(sessionId)) {
-        throw new AppError("Invalid session ID format", 400);
-      }
-      const jobs = await getJobsBySessionId(sessionId);
-      return sendSuccess(res, 200, "Jobs fetched successfully", { jobs });
+      return publicReadRateLimiter(req, res, error => error ? next(error) : listCustomerJobs(req, res, next));
     }
-
     return requireAuth(req, res, async (err) => {
       if (err) return next(err);
 
@@ -88,7 +85,7 @@ router.get("/", async (req, res, next) => {
 });
 
 // Public job status (LiveStatusPage)
-router.get("/:jobId", getJobByIdController);
+router.get("/:jobId", publicReadRateLimiter, getJobByIdController);
 
 router.get("/:jobId/preview", requireAuth, requireJobShopAccess, getJobPreviewController);
 
@@ -127,7 +124,7 @@ router.post("/", jobRateLimiter, handlePdfUpload, async (req, res, next) => {
   }
 
   if (failure) return next(failure);
-  return sendSuccess(res, 201, "Job created successfully", { job });
+  return sendSuccess(res, 201, "Job created successfully", { job: publicJob(job) });
 });
 
 router.patch("/:jobId/print", requireAuth, requireJobShopAccess, printJobController);

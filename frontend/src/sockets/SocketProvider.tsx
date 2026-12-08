@@ -1,22 +1,22 @@
-import React, { useEffect, useState } from "react";
-import { io, Socket } from "socket.io-client";
+import React, { useEffect, useMemo, useState } from "react";
+import { io } from "socket.io-client";
+import { useAuthStore } from "../store/authStore";
 import { SocketContext } from "./socketContext";
 import type { ConnectionStatus } from "./socketContext";
 
 export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [socket] = useState<Socket>(() => {
-    const wsUrl = import.meta.env.VITE_WS_URL || "http://localhost:5000";
+  const token = useAuthStore(s => s.token);
+  const socket = useMemo(() => {
+    const wsUrl = import.meta.env.VITE_WS_URL || window.location.origin;
     return io(wsUrl, {
-      autoConnect: true,
+      autoConnect: false,
+      forceNew: true,
       withCredentials: true,
       reconnectionAttempts: 10,
       reconnectionDelay: 1000,
-      // Read token on every (re)connect so login/logout is picked up.
-      auth: (cb) => {
-        cb({ token: localStorage.getItem("printsafe_token") });
-      },
+      auth: token ? { token } : {},
     });
-  });
+  }, [token]);
   const [status, setStatus] = useState<ConnectionStatus>(() =>
     socket.connected ? "connected" : "disconnected"
   );
@@ -37,27 +37,21 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     socket.io.on("reconnect_attempt", handleReconnectAttempt);
     socket.io.on("reconnect_error", handleDisconnect);
     socket.io.on("reconnect_failed", handleDisconnect);
+    socket.connect();
 
     return () => {
+      socket.disconnect();
       socket.off("connect", handleConnect);
       socket.off("disconnect", handleDisconnect);
       socket.off("connect_error", handleConnectError);
       socket.io.off("reconnect_attempt", handleReconnectAttempt);
       socket.io.off("reconnect_error", handleDisconnect);
       socket.io.off("reconnect_failed", handleDisconnect);
-      socket.disconnect();
     };
   }, [socket]);
 
-  const joinShop = (shopId: string) => {
-    if (socket && shopId) {
-      // Server validates this against the JWT shop_id; mismatch is rejected.
-      socket.emit("join", shopId);
-    }
-  };
-
   return (
-    <SocketContext.Provider value={{ socket, status, joinShop }}>
+    <SocketContext.Provider value={{ socket, status }}>
       {children}
     </SocketContext.Provider>
   );

@@ -6,6 +6,8 @@ const cookieParser = require("cookie-parser");
 const pinoHttp = require("pino-http");
 const crypto = require("crypto");
 const logger = require("./utils/logger");
+const { allowCorsOrigin, isAllowedOrigin } = require("./config/browserOrigins");
+const AppError = require("./utils/AppError");
 
 const healthRoutes = require("./modules/health/health.routes");
 const notFound = require("./middleware/notFound.middleware");
@@ -26,11 +28,20 @@ app.use(pinoHttp({
   }
 }));
 app.use(cors({
-  origin: true,
+  origin: allowCorsOrigin,
   credentials: true,
 }));
-app.use(express.json());
 app.use(cookieParser());
+app.use((req, res, next) => {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  const origin = req.get("origin");
+  if (isAllowedOrigin(origin)) return next();
+  if (origin !== undefined || req.get("sec-fetch-site") || Object.hasOwn(req.cookies, "printsafe_token")) {
+    return next(new AppError("Request origin is not allowed", 403));
+  }
+  return next();
+});
+app.use(express.json());
 
 app.use("/s", shopRoutes);
 app.use("/api/shops/by-id", shopByIdRoutes);

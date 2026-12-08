@@ -8,6 +8,7 @@ import { Card, CardHeader, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { apiClient } from "../lib/apiClient";
 import { normalizeJob } from "../lib/normalizeJob";
+import { clearCancellationGrant, readCancellationGrant } from "../lib/sessionCancellation";
 import { useJobsBySession } from "../features/queue/api/jobs";
 import type { ApiResponse, Session, RawJob, Job } from "../types";
 import { Shield, Clock, FileText, CheckCircle2 } from "lucide-react";
@@ -19,6 +20,9 @@ export const SessionEntryPage: React.FC = () => {
 
   const [uploadedJob, setUploadedJob] = useState<Job | null>(null);
   const [shopName, setShopName] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const cancellationGrant = sessionId ? readCancellationGrant(sessionId) : null;
 
   const storedJobId = sessionId ? localStorage.getItem(`printsafe_job_${sessionId}`) : null;
 
@@ -148,16 +152,22 @@ export const SessionEntryPage: React.FC = () => {
   };
 
   const handleCancelSession = async () => {
+    if (!sessionId || !cancellationGrant || isCancelling) return;
+    setIsCancelling(true);
+    setCancelError(null);
     try {
-      await apiClient.patch(`/sessions/${sessionId}/close`);
-    } catch (e) {
-      console.error("Failed to close session", e);
-    }
-    if (sessionId) {
+      await apiClient.patch(`/sessions/${sessionId}/close`, null, {
+        headers: { "X-PrintSafe-Cancel": cancellationGrant },
+      });
+      clearCancellationGrant(sessionId);
       localStorage.removeItem(`printsafe_job_${sessionId}`);
+      queryClient.clear();
+      navigate("/expired", { replace: true });
+    } catch {
+      setCancelError("Could not cancel the session. Try again or ask the shop operator.");
+    } finally {
+      setIsCancelling(false);
     }
-    queryClient.clear();
-    navigate("/expired", { replace: true });
   };
 
   const fileSizeMb = job ? (job.file_size / (1024 * 1024)).toFixed(1) : "0";
@@ -242,11 +252,17 @@ export const SessionEntryPage: React.FC = () => {
               <Button
                 variant="outline"
                 onClick={handleCancelSession}
+                disabled={!cancellationGrant || isCancelling}
                 className="flex-1 border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-900/30 dark:text-rose-450 dark:hover:bg-rose-950/20 font-bold py-2.5 rounded-xl"
               >
-                Cancel Session
+                {isCancelling ? "Cancelling…" : "Cancel Session"}
               </Button>
             </div>
+
+            {cancelError && <p role="alert" className="text-sm text-rose-600">{cancelError}</p>}
+            {!cancellationGrant && (
+              <p className="text-sm text-slate-500">Ask the shop operator to close a session opened elsewhere.</p>
+            )}
 
             <div className="text-center p-3 bg-blue-50/50 dark:bg-blue-950/10 border border-blue-100 dark:border-blue-900/20 rounded-xl text-[10px] text-blue-700 dark:text-blue-400">
               PrintSafe schedules file removal after printing or when the session ends.

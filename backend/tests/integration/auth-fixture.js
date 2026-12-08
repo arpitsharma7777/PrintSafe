@@ -30,7 +30,6 @@ http.Server.prototype.listen = function (port, callback) {
     if (stopping) return process.emit("SIGTERM");
     process.send({ port: this.address().port }, error => {
       if (error) shutdown();
-      else diagnose("readiness-ipc-sent");
     });
   });
   return listen.call(this, Number(port), "127.0.0.1", callback);

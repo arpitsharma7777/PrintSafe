@@ -28,26 +28,10 @@ const {
   releasePrinterLock,
   printPdf,
 } = require("../printer/printer.service");
-const {
-  countPdfPages, loadSourcePdf, parsePageRange, resolvePageNumbers, extractPdfPages,
-} = require("./pdfUtils");
+const { parsePageRange, resolvePageNumbers } = require("./pdfUtils");
+const { inspectPdf } = require("./pdfProcessing");
 const { getJobFilePath, ensureSessionDirectory } = require("./fileStorage");
 const { enqueueSource, tryPurge, handoffArtifact } = require("../cleanup/purge.service");
-
-const validatePdfSignature = async (filePath) => {
-  const fileHandle = await fs.open(filePath, "r");
-
-  try {
-    const buffer = Buffer.alloc(5);
-    await fileHandle.read(buffer, 0, 5, 0);
-
-    if (buffer.toString() !== "%PDF-") {
-      throw new AppError("Invalid PDF file content", 400);
-    }
-  } finally {
-    await fileHandle.close();
-  }
-};
 
 const createPrintJob = async ({ sessionId, uploadedFile, isInterrupted = () => false }) => {
   const storageKey = `sessions/${sessionId}/${uploadedFile.filename}`;
@@ -58,8 +42,7 @@ const createPrintJob = async ({ sessionId, uploadedFile, isInterrupted = () => f
     if (isInterrupted()) throw new AppError("Upload was interrupted", 400);
   };
 
-  await validatePdfSignature(uploadedFile.path);
-  const pageCount = await countPdfPages(uploadedFile.path);
+  const { pageCount } = await inspectPdf(uploadedFile.path);
 
   try {
     const { job } = await withSessionLock(sessionId, async (client, session) => {
@@ -149,19 +132,20 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
   }
 
   const filePath = getJobFilePath(existingJob.session_id, existingJob.storage_key);
-  let sourcePdf;
+  let source;
   let sourceError;
-  let pageNumbers;
-  if (selection.kind === "subset") {
-    let pageCount;
-    try {
-      sourcePdf = await loadSourcePdf(filePath);
-      pageCount = sourcePdf.getPageCount();
-    } catch (error) {
-      // Source failures still settle through the claimed print attempt.
-      sourceError = error;
-    }
-    if (!sourceError) pageNumbers = resolvePageNumbers(selection.intervals, pageCount);
+  try {
+    source = await inspectPdf(filePath, selection.intervals);
+  } catch (error) {
+    if (error.statusCode === 503) throw error;
+    // Source failures still settle through the claimed print attempt.
+    sourceError = error.statusCode === 400
+      ? new AppError("Stored PDF could not be processed.", 500)
+      : error;
+  }
+  if (source && selection.kind === "subset" && !source.extract) {
+    resolvePageNumbers(selection.intervals, source.pageCount);
+    throw new AppError("PDF page extraction did not complete.", 500);
   }
 
   let tempExtractPath;
@@ -187,7 +171,7 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
       const handle = await fs.open(output, "wx", 0o600);
       tempExtractPath = output;
       await handle.close();
-      await extractPdfPages(sourcePdf, tempExtractPath, pageNumbers);
+      await fs.writeFile(tempExtractPath, source.extract);
     }
 
     const submissionPath = selection.kind === "all" ? filePath : tempExtractPath;

@@ -1,5 +1,6 @@
 import axios, { AxiosError } from "axios";
 import type { InternalAxiosRequestConfig } from "axios";
+import { useAuthStore } from "../store/authStore";
 
 export const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "/api",
@@ -11,7 +12,7 @@ export const apiClient = axios.create({
 });
 
 apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const token = localStorage.getItem("printsafe_token");
+  const { token } = useAuthStore.getState();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -21,10 +22,10 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 apiClient.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
-    if (error.response?.status === 401) {
-      localStorage.removeItem("printsafe_token");
-      localStorage.removeItem("printsafe_operator");
-      localStorage.removeItem("printsafe_shop");
+    const { token, clearAuth } = useAuthStore.getState();
+    if (error.response?.status === 401 && token &&
+        error.config?.headers.get("Authorization") === `Bearer ${token}`) {
+      clearAuth();
     }
     return Promise.reject(error);
   }

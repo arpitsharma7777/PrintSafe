@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useJobs, usePrintJob, useDeleteJob, usePrinters, type PrintOptions } from "../features/queue/api/jobs";
@@ -11,7 +11,6 @@ import { HistoryView } from "../features/queue/components/HistoryView";
 import { SettingsView } from "../features/queue/components/SettingsView";
 import { useSocket } from "../sockets/socketContext";
 import { useAuthStore } from "../store/authStore";
-import { useShopStore } from "../store/shopStore";
 import type { Job } from "../types";
 import {
   RefreshCw,
@@ -33,32 +32,16 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 export const QueuePage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { status, joinShop } = useSocket();
+  const { status } = useSocket();
 
   const operator = useAuthStore((s) => s.operator);
-  const clearAuth = useAuthStore((s) => s.clearAuth);
   const authShop = useAuthStore((s) => s.shop);
-  const setShopContext = useShopStore((s) => s.setShopContext);
-
-  const shopSlug =
-    (typeof window !== "undefined"
-      ? window.location.pathname.split("/").filter(Boolean).pop()
-      : null) ||
-    authShop?.slug ||
-    import.meta.env.VITE_DEFAULT_SHOP_SLUG ||
-    "abc-digital-prints";
+  const shopSlug = authShop?.slug ?? "";
 
   const { data: shop, isLoading: shopLoading } = useShopProfile(shopSlug);
   const updateSettings = useUpdateShopSettings(shopSlug);
 
-  useEffect(() => {
-    if (shop) {
-      setShopContext(shop.slug, shop);
-      if (shop.id) joinShop(shop.id);
-    }
-  }, [shop, setShopContext, joinShop]);
-
-  useQueueSocket(shop?.id);
+  useQueueSocket(authShop?.id);
 
   const { data: jobs = [], isLoading, isError, error, refetch } = useJobs(shop?.id);
   const printMutation = usePrintJob();
@@ -184,7 +167,7 @@ export const QueuePage: React.FC = () => {
 
   const handleLogout = async () => {
     await useAuthStore.getState().logout();
-    clearAuth();
+    queryClient.clear();
     navigate("/login");
   };
 

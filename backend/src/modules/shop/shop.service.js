@@ -16,14 +16,14 @@ const createShop = async (shopData) => {
   return await shopRepository.createShop(shopData);
 };
 
-const updateShopProfile = async (slug, profile) => {
-  logger.info({ slug }, "Updating shop profile");
-  return await shopRepository.updateShopProfile(slug, profile);
+const updateShopProfile = async (shopId, profile) => {
+  logger.info({ shopId }, "Updating shop profile");
+  return await shopRepository.updateShopProfile(shopId, profile);
 };
 
-const updateShopSettings = async (slug, settingsPatch) => {
-  logger.info({ slug }, "Updating shop settings");
-  return await shopRepository.updateShopSettings(slug, settingsPatch);
+const updateShopSettings = async (shopId, settingsPatch) => {
+  logger.info({ shopId }, "Updating shop settings");
+  return await shopRepository.updateShopSettings(shopId, settingsPatch);
 };
 
 module.exports = {

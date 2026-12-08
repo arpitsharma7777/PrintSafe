@@ -76,12 +76,14 @@ async function startFixture() {
     return copyFile(source, ...args);
   };
   const readFile = fs.readFile;
-  fs.readFile = async (file, ...args) => {
-    const contents = await readFile(file, ...args);
-    if (readGate && typeof file === "string" && file.startsWith(uploads + path.sep)) {
+  const pdfProcessing = fixtureSource("modules/jobs/pdfProcessing.js");
+  const inspectPdf = pdfProcessing.inspectPdf;
+  pdfProcessing.inspectPdf = async (file, intervals) => {
+    const result = await inspectPdf(file, intervals);
+    if (readGate && file.startsWith(uploads + path.sep)) {
       await readGate.enter();
     }
-    return contents;
+    return result;
   };
   const writeFile = fs.writeFile;
   fs.writeFile = async (file, ...args) => {
@@ -383,8 +385,16 @@ async function verifyLifecycle(base, db, pdf) {
   }
   const control = async name => (await request("/__lifecycle/" + name, 200)).value;
   const json = (method, body) => ({ method, headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const createSession = async () => (await request("/api/sessions", 201, json("POST", { shopId: shop.id }))).data.session.id;
-  const close = id => request("/api/sessions/" + id + "/close", 200, { method: "PATCH" });
+  const cancellationGrants = new Map();
+  const createSession = async (shopId = shop.id) => {
+    const { data } = await request("/api/sessions", 201, json("POST", { shopId }));
+    assert.match(data.cancellationGrant, /^[0-9a-f]{64}$/);
+    cancellationGrants.set(data.session.id, data.cancellationGrant);
+    return data.session.id;
+  };
+  const close = id => request("/api/sessions/" + id + "/close", 200, {
+    method: "PATCH", headers: { "X-PrintSafe-Cancel": cancellationGrants.get(id) },
+  });
   const print = (id, status, settings = { copies: 1, pageRange: "all" }) =>
     request("/api/jobs/" + id + "/print", status, json("PATCH", { printerName: fakePrinterName, ...settings }));
   const preview = (id, status) => request("/api/jobs/" + id + "/preview", status, { headers });
@@ -401,7 +411,15 @@ async function verifyLifecycle(base, db, pdf) {
     if (id !== null) data.append("sessionId", id);
     data.append("file", new Blob([opts.bytes || pdf], { type: "application/pdf" }), opts.name || "fixture.pdf");
     if (opts.duplicate) data.append("sessionId", id);
-    return request("/api/jobs", status, { method: "POST", body: data });
+    const result = await request("/api/jobs", status, { method: "POST", body: data });
+    if (status === 201) {
+      const job = result.data.job;
+      assert.equal(Object.hasOwn(job, "storage_key"), false);
+      const stored = (await jobRows(id)).find(row => row.id === job.id);
+      assert.ok(stored);
+      job.storage_key = stored.storage_key;
+    }
+    return result;
   }
   function partialUpload(id) {
     const boundary = "PrintSafeFixtureBoundary" + randomUUID();
@@ -431,6 +449,46 @@ async function verifyLifecycle(base, db, pdf) {
   }
 
   try {
+    await check("tenant-and-customer-metadata-boundaries", async () => {
+      const { rows: [other] } = await db.query(
+        "INSERT INTO shops (name, slug) VALUES ('Other fixture','other-fixture') RETURNING id");
+      const customerSession = await createSession();
+      const foreignSession = await createSession(other.id);
+      const ownJob = (await upload(customerSession, 201)).data.job;
+      const foreignJob = (await upload(foreignSession, 201)).data.job;
+      for (const [endpoint, payload] of [["profile", { name: "Updated fixture" }],
+        ["settings", { preferredPrinter: fakePrinterName }]]) {
+        await request(`/api/shops/lifecycle/${endpoint}`, 200, json("PATCH", payload));
+        const foreign = await request(`/api/shops/other-fixture/${endpoint}`, 404, json("PATCH", payload));
+        const missing = await request(`/api/shops/missing-fixture/${endpoint}`, 404, json("PATCH", payload));
+        assert.deepEqual(foreign, missing);
+      }
+      const ownHistory = (await request("/api/jobs/history?shopSlug=lifecycle", 200, { headers })).data;
+      assert.equal(ownHistory.pagination.total, 1);
+      assert.deepEqual(ownHistory.jobs.map(job => job.id), [ownJob.id]);
+      await request("/api/jobs/history?shopSlug=other-fixture", 403, { headers });
+      const customerJob = (await request(`/api/jobs/${foreignJob.id}`, 200)).data.job;
+      assert.equal(Object.hasOwn(customerJob, "storage_key"), false);
+      const profile = (await request("/api/shops/lifecycle/profile", 200)).data.shop;
+      assert.equal(Object.hasOwn(profile, "settings"), false);
+      const operatorProfile = (await request("/api/shops/lifecycle/operator-profile", 200, { headers })).data.shop;
+      assert.equal(operatorProfile.settings.preferredPrinter, fakePrinterName);
+      const { rows: [unchanged] } = await db.query("SELECT name, settings FROM shops WHERE id = $1", [other.id]);
+      assert.equal(unchanged.name, "Other fixture");
+      assert.equal(unchanged.settings?.preferredPrinter, undefined);
+      const status = (await request(`/api/sessions/${foreignSession}`, 200)).data;
+      assert.equal(Object.hasOwn(status, "cancellationGrant"), false);
+      const foreignClose = `/api/sessions/${foreignSession}/close`;
+      await request(foreignClose, 401, { method: "PATCH" });
+      await request(foreignClose, 403, {
+        method: "PATCH", headers: { "X-PrintSafe-Cancel": cancellationGrants.get(customerSession) },
+      });
+      await request(foreignClose, 404, { method: "PATCH", headers });
+      assert.equal((await jobRows(foreignSession))[0].status, "PENDING");
+      await close(customerSession);
+      await close(foreignSession);
+    });
+
     await check("upload-admission-and-compatibility", async () => {
       const active = await createSession();
       const accepted = await upload(active, 201);
@@ -574,7 +632,10 @@ async function verifyLifecycle(base, db, pdf) {
         await closing;
         await flushEvents();
         assert.deepEqual(events, [
-          ["job:created", job],
+          ["job:created", {
+            ...job, mime_type: "application/pdf", printed_at: null, deleted_at: null,
+            failed_at: null, failure_reason: null,
+          }],
           ["job:deleted", { id: job.id, session_id: id, status: "DELETED" }],
         ]);
         assert.deepEqual((await jobRows(id)).map(row => row.status), ["DELETED"]);
@@ -1310,7 +1371,7 @@ async function main() {
         await assert.rejects(fs.access(claimed.unstartedPath), { code: "ENOENT" });
       });
     } finally { await stopHttp(); }
-    console.log("Upload lifecycle and durable purge: 14 baseline groups, 9 existing purge groups, and 5 targeted groups passed, including final-attempt restart recovery.");
+    console.log("Upload lifecycle and durable purge: 29 groups passed, including tenant boundaries and final-attempt restart recovery.");
   } finally { await db.end(); }
 }
 
