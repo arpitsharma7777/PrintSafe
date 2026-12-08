@@ -170,6 +170,12 @@ const PreviewBody: React.FC<{
               <div className="max-w-full overflow-auto">
                 <Document
                   file={previewUrl}
+                  suspense={false}
+                  error={
+                    <p role="alert" className="text-xs text-slate-500 py-10">
+                      Unable to load this PDF.
+                    </p>
+                  }
                   onLoadSuccess={({ numPages: n }) => setNumPages(n)}
                   loading={<div className="text-xs text-slate-400 py-10">Loading PDF...</div>}
                 >

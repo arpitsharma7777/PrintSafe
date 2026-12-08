@@ -20,7 +20,7 @@ Baseline commit `ef7158211141f6ed62bbaf98bead5f64295c69f7` on `feature/beta-hard
 | PS-14 | High | Deletion races and printer-lock ownership | [Failure update](../backend/src/modules/jobs/jobs.repository.js#L88), [printer lock](../backend/src/modules/printer/printer.service.js#L51) | Open |
 | PS-15 | High | Purge confirmation, retry, and retention | [File deletion](../backend/src/modules/jobs/jobs.service.js#L47), [cleanup](../backend/src/modules/cleanup/cleanup.service.js#L20) | Open |
 | PS-16 | High | Per-shop printer authorization | [Printer routes](../backend/src/modules/printer/printer.routes.js#L9), [printer validation](../backend/src/modules/jobs/jobs.service.js#L118) | Open |
-| PS-17 | High | PDF preview API and worker version mismatch | [Preview component](../frontend/src/features/queue/components/PdfPreviewDialog.tsx#L11), [frontend lockfile](../frontend/package-lock.json) | Open |
+| PS-17 | High | PDF preview API and worker version mismatch | [Preview component](../frontend/src/features/queue/components/PdfPreviewDialog.tsx#L11), [frontend lockfile](../frontend/package-lock.json) | RESOLVED |
 | PS-18 | Medium | API validation, error responses, and stream handling | [Preview stream](../backend/src/modules/jobs/jobs.controller.js#L72), [error handler](../backend/src/middleware/errorHandler.middleware.js#L3) | Open |
 | PS-19 | Medium | Schema constraints and legacy migration assumptions | [Migration runner](../backend/db/migrate.js#L25), [legacy backfill](../backend/db/migrations/003_add_shop_id_to_sessions.sql#L1) | Open |
 | PS-20 | Medium | Queue, event, and cleanup scalability | [Queue and history queries](../backend/src/modules/jobs/jobs.model.js#L54), [cleanup worker](../backend/src/modules/cleanup/cleanup.worker.js#L10) | Open |
@@ -74,6 +74,23 @@ Notification ordering is limited to one backend process. Cross-process ordering 
 
 Direct API callers must now send an explicit `pageRange` and an integer `copies` value. Omitting either option or sending a copy count as a string returns HTTP 400.
 
-**PS-17 remains open.** Isolated baseline and current stock builds both reproduced `Unknown action from worker: test`. The PDF.js API is version `6.3.289` and the stock worker is `6.4.299`. Matching-worker browser verification covered the print controls in the fixture. Stock-build PDF preview remains broken.
+**PS-17 was open at Phase 06 acceptance.** Isolated baseline and current stock builds both reproduced `Unknown action from worker: test`. The PDF.js API is version `6.3.289` and the stock worker is `6.4.299`. Matching-worker browser verification covered the print controls in the fixture. Stock-build PDF preview was broken at that point.
 
 An entirely missing HTTP body, invalid settings on an already `FAILED` job, and an injected extract-write failure still lack dedicated regression cases. Physical printer execution remains unverified. Integration submissions used a fake printer.
+
+## Phase 11A acceptance
+
+**Phase 11A complete within the PS-17 scope. Independent acceptance approved.** React-PDF 11.0.0 used its nested PDF.js 6.3.289 API, while the preview dialog loaded the top-level 6.4.299 worker. The frontend now pins `pdfjs-dist` to exact `6.3.289`. npm deduplicates React-PDF and the locally bundled worker to that installation. React-PDF remains at 11.0.0, and unrelated resolved versions and integrity entries, including the optional canvas packages, match the baseline.
+
+The preview dialog retains its same-module local worker initialization. `suspense={false}` enables existing inline loading and explicit generic decode feedback. Independent browser checks verified recovery after HTTP 410 and corrupt PDF responses, successful navigation, actual page count overriding stale metadata, reopening, and switching jobs.
+
+| Verification | Result |
+|---|---|
+| Clean installation | Independent offline `npm ci` installed 253 packages and exited `0`. The lockfile hash matched before and after. `npm ls react-pdf pdfjs-dist --all` exited `0` in the isolated and project workspaces and showed one PDF.js installation. |
+| Actual browser rendering | Headless Chrome on Windows passed in Vite development and with the unmodified stock build. Both used API 6.3.289 and fetched a local 6.3.289 worker at `/node_modules/pdfjs-dist/build/pdf.worker.min.mjs` in development and `/assets/pdf.worker.min-Dswkl-cV.mjs` in production. Neither mode used worker substitution. Canvas sampling verified a red first page at 360 x 540 and green second page at 360 x 225. A different job rendered distinct pages and dimensions. |
+| PS-12 compatibility | Both modes captured the expected custom range with 20 copies, Current Page `2` with one copy, and queue Print and Retry each with `all` and one copy. Blank, malformed, and out-of-bounds selections sent zero print requests. |
+| Backend and frontend regressions | Final backend suite passed 62/62, exit `0`. Independent preview tests passed 5/5, and all 70 backend syntax checks passed. Standard disposable PostgreSQL and Redis, Phase 01 authentication, and all 14 extended Phase 05/06 lifecycle groups passed. Frontend ESLint, both TypeScript checks, and the production build exited `0`. |
+
+The complete before-and-after npm advisory records matched, including affected packages and dependency paths. Both reports contained 27 findings, with one critical, 15 high, and 11 moderate. Neither PDF.js nor React-PDF appeared in either report. The existing findings remain unresolved under PS-09. This comparison covers advisory parity for these lockfiles. A broader assessment of frontend dependency security remains open.
+
+The late-fetch blob URL cleanup gap remains unresolved. Browser coverage used synthetic PDFs in headless Chrome on Windows. Cross-browser and cross-platform compatibility are only partially covered, and physical printer execution remains unverified. Future React-PDF or PDF.js changes must preserve API-worker compatibility. The existing PS-12 coverage gaps remain for an entirely missing HTTP body, invalid settings on an already `FAILED` job, and an injected extract-write failure.
