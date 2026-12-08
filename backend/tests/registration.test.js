@@ -6,10 +6,24 @@ const test = require("node:test");
 const bcrypt = require("bcryptjs");
 const { loadFakePrinter } = require("./integration/fixtures");
 
+test("registration configuration defaults closed and explicit mode overrides the legacy flag", () => {
+  const { registrationMode } = require("../src/modules/auth/registration.service");
+  assert.equal(registrationMode({}), "disabled");
+  assert.equal(registrationMode({ SHOP_REGISTRATION_ENABLED: "true" }), "invite");
+  for (const mode of ["disabled", "invite", "public", "typo", ""]) {
+    assert.equal(registrationMode({ SHOP_REGISTRATION_ENABLED: "true", SHOP_REGISTRATION_MODE: mode, NODE_ENV: "development" }),
+      ["invite", "public"].includes(mode) ? mode : "disabled");
+  }
+  for (const env of ["production", "staging", undefined]) {
+    assert.equal(registrationMode({ SHOP_REGISTRATION_MODE: "public", SHOP_REGISTRATION_ENABLED: "true", NODE_ENV: env }), "disabled");
+  }
+});
+
 test("registration's flag, field validation and rate limit protect the password hash step", async t => {
   process.env.NODE_ENV = "test";
   process.env.JWT_SECRET = randomBytes(32).toString("hex");
   delete process.env.SHOP_REGISTRATION_ENABLED;
+  delete process.env.SHOP_REGISTRATION_MODE;
   loadFakePrinter();
   const pool = require("../src/config/db");
   const dbReads = t.mock.method(pool, "query", async () => ({ rowCount: 0 }));
@@ -41,6 +55,15 @@ test("registration's flag, field validation and rate limit protect the password 
   assert.equal(await submit({ ...good, email: "bad" }), 400);
   assert.equal(await submit(good), 403);
   assert.equal(await submit(good), 429);
+  process.env.SHOP_REGISTRATION_MODE = "disabled";
+  assert.equal(await submit(good), 404);
+  process.env.SHOP_REGISTRATION_MODE = "public";
+  const capability = await fetch(url);
+  assert.equal(capability.headers.get("cache-control"), "no-store");
+  assert.equal((await capability.json()).data.mode, "public");
+  const { invitationCode, ...withoutInvitation } = good;
+  assert.ok(invitationCode);
+  assert.equal(await submit(withoutInvitation), 503);
   assert.equal(dbReads.mock.callCount(), 1);
   assert.equal(hashes.mock.callCount(), 0);
 });

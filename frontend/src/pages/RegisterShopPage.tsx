@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Shield } from "lucide-react";
 import { apiClient } from "../lib/apiClient";
-import { useShopRegistrationEnabled } from "../features/shop/api/shop";
+import { useShopRegistrationMode } from "../features/shop/api/shop";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 
@@ -19,14 +19,16 @@ type Field = typeof fields[number]["name"];
 
 export function RegisterShopPage() {
   const navigate = useNavigate();
-  const availability = useShopRegistrationEnabled();
+  const availability = useShopRegistrationMode();
+  const invitationRequired = availability.data === "invite";
+  const registrationOpen = invitationRequired || availability.data === "public";
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [error, setError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || !registrationOpen) return;
     const form = new FormData(event.currentTarget);
     const value = (field: Field) => String(form.get(field) ?? "");
     const invitationCode = value("invitationCode").trim();
@@ -35,7 +37,9 @@ export function RegisterShopPage() {
     const email = value("email").trim();
     const password = value("password");
     const issues: Partial<Record<Field, string>> = {};
-    if (!/^[A-Za-z0-9_-]{43}$/.test(invitationCode)) issues.invitationCode = "Enter the code your administrator provided.";
+    if (invitationRequired && !/^[A-Za-z0-9_-]{43}$/.test(invitationCode)) {
+      issues.invitationCode = "Enter the code your administrator provided.";
+    }
     if (!ownerName) issues.ownerName = "Enter your name.";
     if (!shopName) issues.shopName = "Enter your shop name.";
     if (!/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(email)) issues.email = "Enter a valid email address.";
@@ -48,12 +52,16 @@ export function RegisterShopPage() {
     if (Object.keys(issues).length) return;
     setSubmitting(true);
     try {
-      await apiClient.post("/auth/register", { invitationCode, ownerName, shopName, email, password });
+      await apiClient.post("/auth/register", {
+        ownerName, shopName, email, password, ...(invitationRequired && { invitationCode }),
+      });
       navigate("/login", { replace: true, state: { shopRegistered: true } });
     } catch (err) {
       const response = (err as { response?: { status: number; data?: { message?: string } } }).response;
       if (response?.status === 409) setErrors({ email: response.data?.message ?? "An account already uses this email." });
-      else if (response?.status === 403) setErrors({ invitationCode: response.data?.message ?? "Check your invitation and email." });
+      else if (invitationRequired && response?.status === 403) {
+        setErrors({ invitationCode: response.data?.message ?? "Check your invitation and email." });
+      }
       else setError(response?.data?.message ?? "Registration failed. Try again.");
     } finally {
       setSubmitting(false);
@@ -69,17 +77,17 @@ export function RegisterShopPage() {
         <Card className="border shadow-md">
           <CardHeader className="border-b">
             <CardTitle><h1 className="text-lg font-bold">Register your shop</h1></CardTitle>
-            <p className="text-sm text-slate-500">Use the invitation code and email your administrator approved.</p>
+            {invitationRequired && <p className="text-sm text-slate-500">Use the invitation code and email your administrator approved.</p>}
           </CardHeader>
           <CardContent className="p-5 sm:p-6">
             {availability.isPending ? <p role="status">Checking registration availability…</p> :
               availability.isError ? <div role="alert" className="text-sm">Registration is temporarily unavailable.{" "}
                 <button type="button" className="underline" onClick={() => void availability.refetch()}>Retry</button>
               </div> :
-              !availability.data ? <p role="status" className="text-sm">Shop registration is currently closed.</p> : (
+              !registrationOpen ? <p role="status" className="text-sm">Shop registration is currently closed.</p> : (
                 <form method="post" noValidate onSubmit={handleSubmit} className="space-y-4">
                   <fieldset disabled={submitting} className="grid gap-4 sm:grid-cols-2">
-                    {fields.map(({ label, ...field }) => (
+                    {fields.filter(field => invitationRequired || field.name !== "invitationCode").map(({ label, ...field }) => (
                       <div key={field.name} className={field.name === "invitationCode" || field.name === "email" ? "sm:col-span-2" : ""}>
                         <label htmlFor={field.name} className="mb-1 block text-sm font-semibold">{label}</label>
                         <input {...field} id={field.name} required

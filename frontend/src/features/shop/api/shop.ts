@@ -2,11 +2,12 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../../lib/apiClient";
 import type { ApiResponse, Shop, AuthSession } from "../../../types";
 
-export const useShopRegistrationEnabled = () => useQuery({
-  queryKey: ["shop-registration-enabled"],
-  queryFn: async () => (await apiClient.head("/auth/register", {
-    validateStatus: status => status === 204 || status === 404,
-  })).status === 204,
+export const useShopRegistrationMode = () => useQuery({
+  queryKey: ["shop-registration-mode"],
+  queryFn: async () => {
+    const { data } = await apiClient.get<ApiResponse<{ mode: "disabled" | "invite" | "public" }>>("/auth/register");
+    return data.data.mode;
+  },
   retry: false,
   refetchOnWindowFocus: true,
 });

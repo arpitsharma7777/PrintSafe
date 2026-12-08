@@ -62,12 +62,12 @@ async function main() {
 
     const stale = await payload("expired@example.test");
     await pool.query("UPDATE shop_registration_invites SET created_at = NOW()-interval '2 hours', expires_at=NOW()-interval '1 hour' WHERE id=$1", [stale.id]);
-    await assert.rejects(registerShop(stale.input), { statusCode: 403 });
+    await assert.rejects(registerShop(stale.input, "invite"), { statusCode: 403 });
     const revoked = await payload("revoked@example.test");
     assert.equal(await revokeInvitation(revoked.id), true);
-    await assert.rejects(registerShop(revoked.input), { statusCode: 403 });
+    await assert.rejects(registerShop(revoked.input, "invite"), { statusCode: 403 });
     const first = await payload("  FIRST@example.test ");
-    await assert.rejects(registerShop({ ...first.input, email: "mismatch@example.test" }), { statusCode: 403 });
+    await assert.rejects(registerShop({ ...first.input, email: "mismatch@example.test" }, "invite"), { statusCode: 403 });
     const stored = (await pool.query("SELECT code_digest, email FROM shop_registration_invites WHERE id=$1", [first.id])).rows[0];
     assert.deepEqual(stored.code_digest, createHash("sha256").update(first.input.invitationCode).digest());
     assert.equal(stored.email, "first@example.test");
@@ -76,7 +76,7 @@ async function main() {
     const results = await Promise.all([register(first.input), register(first.input), register(second.input)]);
     assert.deepEqual(results.map(result => result.status).sort(), [201, 201, 403]);
     assert.ok(results.every(result => !result.cookie));
-    await assert.rejects(registerShop(first.input), { statusCode: 403 });
+    await assert.rejects(registerShop(first.input, "invite"), { statusCode: 403 });
     const { rows: shops } = await pool.query("SELECT id, slug FROM shops WHERE name=$1", [first.input.shopName]);
     assert.equal(shops.length, 2);
     assert.equal(new Set(shops.map(shop => shop.slug)).size, 2);
@@ -89,7 +89,7 @@ async function main() {
     assert.equal(duplicateState.rows[0].redeemed, 1);
     assert.equal((await pool.query("SELECT COUNT(*)::int AS shops FROM shops WHERE name='Duplicate Rollback'")).rows[0].shops, 1);
     const duplicateExisting = await payload(" EXISTING@example.test ", "Must Roll Back");
-    await assert.rejects(registerShop(duplicateExisting.input), { statusCode: 409 });
+    await assert.rejects(registerShop(duplicateExisting.input, "invite"), { statusCode: 409 });
     assert.equal((await pool.query("SELECT 1 FROM shops WHERE name='Must Roll Back'")).rowCount, 0);
     assert.equal((await pool.query("SELECT redeemed_at FROM shop_registration_invites WHERE id=$1", [duplicateExisting.id])).rows[0].redeemed_at, null);
     assert.equal((await pool.query("SELECT password_hash FROM operators WHERE email='existing@example.test'")).rows[0].password_hash, existingHash);
@@ -107,6 +107,32 @@ async function main() {
     assert.equal((await request("/auth/me", 200, { cookie: login.cookie })).data.shop.settings.onboardingPending, false);
     const nextLogin = await request("/auth/login", 200, { method: "POST", data: { email: first.input.email, password } });
     assert.equal(nextLogin.data.shop.settings.onboardingPending, false);
+
+    process.env.SHOP_REGISTRATION_MODE = "public";
+    assert.equal((await request("/auth/register", 200)).data.mode, "public");
+    const beforeInvites = await listInvitations();
+    const publicInput = { email: "Public.Owner@another-provider.test", shopName: "Public shop fixture", ownerName: "Public Owner", password };
+    const publicAttempts = await Promise.all([register(publicInput), register({ ...publicInput, email: publicInput.email.toLowerCase() })]);
+    assert.deepEqual(publicAttempts.map(result => result.status).sort(), [201, 409]);
+    assert.ok(publicAttempts.every(result => !result.cookie));
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM shops WHERE name=$1", [publicInput.shopName])).rows[0].n, 1);
+    assert.equal((await register({ ...publicInput, role: "administrator" })).status, 400);
+    assert.equal((await register({ ...publicInput, invitationCode: first.input.invitationCode })).status, 400);
+    const registered = await request("/auth/login", 200, { method: "POST", data: { email: publicInput.email, password } });
+    const publicHash = (await pool.query("SELECT password_hash FROM operators WHERE email=$1", [publicInput.email.toLowerCase()])).rows[0].password_hash;
+    assert.ok(publicHash !== password && await bcrypt.compare(password, publicHash));
+    assert.equal(registered.data.shop.settings.onboardingPending, true);
+    assert.deepEqual((await request("/printers", 200, { cookie: registered.cookie })).data.printers, []);
+    await request("/shops/existing-synthetic/settings", 404, { method: "PATCH", data: { completeOnboarding: true }, cookie: registered.cookie });
+    await request(`/shops/${registered.data.shop.slug}/settings`, 400, { method: "PATCH", data: { preferredPrinter: allowlisted }, cookie: registered.cookie });
+    const cache = redis.getRedisClient();
+    await cache.set("printsafe:v1:rl:public-registration-global:all", "20", { EX: 60 });
+    assert.equal((await register({ ...publicInput, email: "global-limit@example.test" })).status, 429);
+    await cache.del("printsafe:v1:rl:public-registration-global:all");
+    assert.equal((await register({ ...publicInput, email: "ip-limit@example.test" })).status, 429);
+    assert.deepEqual(await listInvitations(), beforeInvites);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM operators WHERE email IN ('global-limit@example.test','ip-limit@example.test')")).rows[0].n, 0);
+    console.log("Public registration: shared and per-IP limits, duplicate rollback, hashing, new operator login, tenant and printer restrictions, and unchanged invitation metadata passed.");
     console.log("Registration: invitation states, concurrent redemption, slug and normalized-email conflicts, rollback, hashing, both logins, tenant and printer restrictions, and persisted setup passed.");
   } finally {
     if (server.listening) await new Promise(resolve => {

@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Shield, LogIn } from "lucide-react";
-import { useLogin, useShopRegistrationEnabled } from "../features/shop/api/shop";
+import { useLogin, useShopRegistrationMode } from "../features/shop/api/shop";
 import { useAuthStore } from "../store/authStore";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
@@ -11,7 +11,7 @@ export const LoginPage: React.FC = () => {
   const [search] = useSearchParams();
   const { state } = useLocation();
   const login = useLogin();
-  const { data: registrationEnabled } = useShopRegistrationEnabled();
+  const { data: registrationMode } = useShopRegistrationMode();
   const setAuth = useAuthStore((s) => s.setAuth);
 
   const [email, setEmail] = useState("");
@@ -98,7 +98,7 @@ export const LoginPage: React.FC = () => {
               </Button>
             </form>
 
-            {registrationEnabled && (
+            {(registrationMode === "invite" || registrationMode === "public") && (
               <Link to="/register" className="mt-4 block text-center text-sm font-semibold text-blue-600 underline">
                 Register Your Shop
               </Link>

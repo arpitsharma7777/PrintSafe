@@ -4,6 +4,7 @@ const { MemoryStore } = require("express-rate-limit");
 const env = require("../config/env");
 const { isRedisActive, getRedisClient } = require("../config/redis");
 const logger = require("../utils/logger");
+const AppError = require("../utils/AppError");
 
 /**
  * Resilient rate-limit store that dynamically routes commands to RedisStore if Redis is connected,
@@ -11,7 +12,7 @@ const logger = require("../utils/logger");
  */
 class ResilientRedisStore {
   constructor(options = {}) {
-    this.memoryStore = new MemoryStore();
+    this.memoryStore = options.fallback === false ? null : new MemoryStore();
     this.redisStore = new RedisStore({
       sendCommand: async (...args) => {
         if (!isRedisActive()) {
@@ -24,9 +25,9 @@ class ResilientRedisStore {
   }
 
   init(options) {
-    this.memoryStore.init(options);
+    this.memoryStore?.init(options);
     Promise.resolve(this.redisStore.init(options)).catch((error) => {
-      logger.warn(error, "Redis rate limit store failed to initialize scripts. Will retry/fallback when active.");
+      logger.warn(error, "Redis rate limit store failed to initialize scripts.");
     });
   }
 
@@ -35,9 +36,11 @@ class ResilientRedisStore {
       try {
         return await this.redisStore.increment(key);
       } catch (error) {
+        if (!this.memoryStore) throw new AppError("Public registration is temporarily unavailable.", 503);
         logger.error(error, "Redis rate limit increment failed. Falling back to MemoryStore.", { key });
       }
     }
+    if (!this.memoryStore) throw new AppError("Public registration is temporarily unavailable.", 503);
     return await this.memoryStore.increment(key);
   }
 
@@ -50,7 +53,7 @@ class ResilientRedisStore {
         logger.error(error, "Redis rate limit decrement failed. Falling back to MemoryStore.", { key });
       }
     }
-    await this.memoryStore.decrement(key);
+    await this.memoryStore?.decrement(key);
   }
 
   async resetKey(key) {
@@ -62,7 +65,7 @@ class ResilientRedisStore {
         logger.error(error, "Redis rate limit resetKey failed. Falling back to MemoryStore.", { key });
       }
     }
-    await this.memoryStore.resetKey(key);
+    await this.memoryStore?.resetKey(key);
   }
 }
 
@@ -123,13 +126,14 @@ const printerRateLimiter = rateLimit({
   },
 });
 
-function limitPublicRequests(name, windowMs, limit, message) {
+function limitPublicRequests(name, windowMs, limit, message, { fallback = true, keyGenerator } = {}) {
   return rateLimit({
     windowMs,
     limit,
     standardHeaders: true,
     legacyHeaders: false,
-    store: new ResilientRedisStore({ prefix: `printsafe:v1:rl:${name}:` }),
+    ...(keyGenerator && { keyGenerator }),
+    store: new ResilientRedisStore({ prefix: `printsafe:v1:rl:${name}:`, fallback }),
     handler: (req, res, next, options) => res.status(options.statusCode).json({ success: false, message }),
   });
 }
@@ -138,6 +142,10 @@ const loginRateLimiter = limitPublicRequests("login", 15 * 60_000, 15,
   "Too many sign-in attempts. Please try again later.");
 const registrationRateLimiter = limitPublicRequests("shop-registration", 15 * 60_000, 5,
   "Too many registration attempts. Please try again later.");
+const publicRegistrationIpLimiter = limitPublicRequests("public-registration-ip", 15 * 60_000, 5,
+  "Too many registration attempts. Please try again later.", { fallback: false });
+const publicRegistrationGlobalLimiter = limitPublicRequests("public-registration-global", 24 * 60 * 60_000, 20,
+  "The local shop registration limit was reached. Try again later.", { fallback: false, keyGenerator: () => "all" });
 const publicReadRateLimiter = limitPublicRequests("public-read", 60_000, 120,
   "Too many requests. Please try again later.");
 const qrRateLimiter = limitPublicRequests("qr-image", 60_000, 30,
@@ -149,6 +157,8 @@ module.exports = {
   printerRateLimiter,
   loginRateLimiter,
   registrationRateLimiter,
+  publicRegistrationIpLimiter,
+  publicRegistrationGlobalLimiter,
   publicReadRateLimiter,
   qrRateLimiter,
   ResilientRedisStore,

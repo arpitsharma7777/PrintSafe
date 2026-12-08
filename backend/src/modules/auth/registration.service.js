@@ -3,12 +3,18 @@ const bcrypt = require("bcryptjs");
 const pool = require("../../config/db");
 const AppError = require("../../utils/AppError");
 
-const registrationEnabled = () => process.env.SHOP_REGISTRATION_ENABLED === "true";
+function registrationMode(source = process.env) {
+  const mode = source.SHOP_REGISTRATION_MODE;
+  if (mode === undefined) return source.SHOP_REGISTRATION_ENABLED === "true" ? "invite" : "disabled";
+  if (mode === "invite") return mode;
+  if (mode === "public" && ["development", "test"].includes(source.NODE_ENV)) return mode;
+  return "disabled";
+}
 const invalidInvite = () => new AppError("This invitation is invalid or unavailable for that email.", 403);
 const digest = code => createHash("sha256").update(code).digest();
 const usableInvite = `code_digest = $1 AND email = $2 AND revoked_at IS NULL
   AND redeemed_at IS NULL AND expires_at > clock_timestamp()`;
-const fieldNames = new Set(["invitationCode", "ownerName", "shopName", "email", "password"]);
+const fieldNames = new Set(["ownerName", "shopName", "email", "password"]);
 
 function normalizeEmail(value) {
   const email = typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -27,9 +33,9 @@ function normalizeName(value, label) {
   return name;
 }
 
-function readRegistration(body) {
+function readRegistration(body, mode) {
   if (!body || typeof body !== "object" || Array.isArray(body) ||
-      Object.keys(body).some(key => !fieldNames.has(key))) {
+      Object.keys(body).some(key => !fieldNames.has(key) && !(mode === "invite" && key === "invitationCode"))) {
     throw new AppError("Registration contains unsupported fields.", 400);
   }
   const email = normalizeEmail(body.email);
@@ -40,9 +46,13 @@ function readRegistration(body) {
       !password.trim() || password.includes("\0")) {
     throw new AppError("Use at least 12 characters and at most 72 UTF-8 bytes for your password.", 400);
   }
-  const code = typeof body.invitationCode === "string" ? body.invitationCode.trim() : "";
-  if (!/^[A-Za-z0-9_-]{43}$/.test(code)) throw invalidInvite();
-  return { email, ownerName, shopName, password, codeDigest: digest(code) };
+  let codeDigest;
+  if (mode === "invite") {
+    const code = typeof body.invitationCode === "string" ? body.invitationCode.trim() : "";
+    if (!/^[A-Za-z0-9_-]{43}$/.test(code)) throw invalidInvite();
+    codeDigest = digest(code);
+  }
+  return { email, ownerName, shopName, password, codeDigest };
 }
 
 function invitationHours(value = "24") {
@@ -92,21 +102,26 @@ async function createShop(client, name) {
   throw new AppError("Could not reserve a shop address. Please retry.", 503);
 }
 
-async function registerShop(body) {
-  const { email, ownerName, shopName, password, codeDigest } = readRegistration(body);
+async function registerShop(body, mode) {
+  if (mode !== "invite" && mode !== "public") throw new AppError("Shop registration is unavailable.", 404);
+  const { email, ownerName, shopName, password, codeDigest } = readRegistration(body, mode);
   const inviteValues = [codeDigest, email];
-  const available = await pool.query(`SELECT 1 FROM shop_registration_invites WHERE ${usableInvite}`, inviteValues);
-  if (!available.rowCount) throw invalidInvite();
+  if (codeDigest) {
+    const available = await pool.query(`SELECT 1 FROM shop_registration_invites WHERE ${usableInvite}`, inviteValues);
+    if (!available.rowCount) throw invalidInvite();
+  }
   const passwordHash = await bcrypt.hash(password, 10);
 
   const client = await pool.connect();
   let discard = false;
   try {
     await client.query("BEGIN");
-    const claimed = await client.query(
-      `UPDATE shop_registration_invites SET redeemed_at = clock_timestamp() WHERE ${usableInvite} RETURNING id`,
-      inviteValues);
-    if (!claimed.rowCount) throw invalidInvite();
+    if (codeDigest) {
+      const claimed = await client.query(
+        `UPDATE shop_registration_invites SET redeemed_at = clock_timestamp() WHERE ${usableInvite} RETURNING id`,
+        inviteValues);
+      if (!claimed.rowCount) throw invalidInvite();
+    }
     const shop = await createShop(client, shopName);
     const account = await client.query(
       `INSERT INTO operators (shop_id, email, password_hash, name)
@@ -123,4 +138,4 @@ async function registerShop(body) {
   }
 }
 
-module.exports = { registrationEnabled, createInvitation, listInvitations, revokeInvitation, registerShop };
+module.exports = { registrationMode, createInvitation, listInvitations, revokeInvitation, registerShop };
