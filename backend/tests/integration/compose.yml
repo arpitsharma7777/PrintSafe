@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: postgres:17
+    labels:
+      org.printsafe.test-run: ${PRINTSAFE_TEST_OWNER:?Start with run.js}
+    environment:
+      POSTGRES_DB: ${PRINTSAFE_TEST_DATABASE:?Start with run.js}
+      POSTGRES_USER: printsafe_test
+      POSTGRES_PASSWORD: ${PRINTSAFE_TEST_PG_PASSWORD:?Start with run.js}
+    ports:
+      - target: 5432
+        host_ip: 127.0.0.1
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4
+    labels:
+      org.printsafe.test-run: ${PRINTSAFE_TEST_OWNER:?Start with run.js}
+    environment:
+      REDISCLI_AUTH: ${PRINTSAFE_TEST_REDIS_PASSWORD:?Start with run.js}
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--requirepass", "${PRINTSAFE_TEST_REDIS_PASSWORD:?Start with run.js}"]
+    ports:
+      - target: 6379
+        host_ip: 127.0.0.1
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+networks:
+  default:
+    labels:
+      org.printsafe.test-run: ${PRINTSAFE_TEST_OWNER:?Start with run.js}

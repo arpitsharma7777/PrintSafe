@@ -1,49 +1,33 @@
-const { findExpiredActiveSessions } = require("../session/session.repository");
-const { expireSession } = require("../session/session.service");
-const { findNonDeletedJobsBySessionId } = require("../jobs/jobs.repository");
-const { deleteJob } = require("../jobs/jobs.service");
+const { EXPIRY_SWEEP_SIZE, findExpiredActiveSessions } = require("../session/session.repository");
+const { expireSession } = require("../session/session.close.service");
 const logger = require("../../utils/logger");
+const { isDatabaseUnavailable } = require("../../config/databaseAvailability");
 
-/**
- * Periodically processes expired active sessions, unlinks their uploaded PDF files,
- * updates the database entries, emits Socket.IO events, and marks the sessions as EXPIRED.
- */
+let expiryCursor;
+
 const runSessionCleanup = async () => {
-  const expiredSessions = await findExpiredActiveSessions();
-
-  if (expiredSessions.length > 0) {
-    logger.info({ count: expiredSessions.length }, "Found expired active sessions to clean up");
-  }
-
+  const expiredSessions = await findExpiredActiveSessions(expiryCursor);
+  expiryCursor = expiredSessions.length === EXPIRY_SWEEP_SIZE ? expiredSessions.at(-1) : undefined;
+  const outcome = {
+    discovered: expiredSessions.length,
+    completed: 0,
+    connectivityFailures: 0,
+    unexpectedFailures: 0,
+  };
   for (const session of expiredSessions) {
     try {
-      logger.info({ sessionId: session.id }, "Starting cleanup for expired session");
-
-      // 1. Find all active/non-deleted jobs belonging to this expired session
-      const jobs = await findNonDeletedJobsBySessionId(session.id);
-
-      // 2. Delete each job's file, update status to DELETED, and emit socket event
-      for (const job of jobs) {
-        try {
-          logger.info({ sessionId: session.id, jobId: job.id }, "Cleaning up job file and status");
-          // This calls deleteJob from jobs.service which unlinks the file and updates job status to DELETED
-          await deleteJob(job.id);
-        } catch (jobError) {
-          logger.error(jobError, "Error deleting job during session cleanup", { sessionId: session.id, jobId: job.id });
-        }
-      }
-
-      // 3. Mark the session as EXPIRED in the database and invalidate its cache
-      // This is done last so if the process crashes mid-way, the session is not marked EXPIRED
-      // and will be picked up on the next worker run to clean up any remaining files.
       await expireSession(session.id);
-      logger.info({ sessionId: session.id }, "Successfully marked session as EXPIRED");
-    } catch (sessionError) {
-      logger.error(sessionError, "Error cleaning up expired session", { sessionId: session.id });
+      outcome.completed += 1;
+    } catch (error) {
+      if (isDatabaseUnavailable(error)) {
+        outcome.connectivityFailures += 1;
+      } else {
+        outcome.unexpectedFailures += 1;
+        logger.error({ err: error, sessionId: session.id }, "Error cleaning up expired session");
+      }
     }
   }
+  return outcome;
 };
 
-module.exports = {
-  runSessionCleanup,
-};
+module.exports = { runSessionCleanup };

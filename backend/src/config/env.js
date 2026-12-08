@@ -1,5 +1,7 @@
 const env = {
   port: process.env.PORT || 5000,
+  frontendUrl: process.env.FRONTEND_URL || "http://localhost:5173",
+  publicBackendUrl: process.env.PUBLIC_BACKEND_URL || `http://localhost:${process.env.PORT || 5000}`,
   nodeEnv: process.env.NODE_ENV || "development",
   databaseUrl: process.env.DATABASE_URL,
   sessionTtlMinutes: Number(process.env.SESSION_TTL_MINUTES) || 15,

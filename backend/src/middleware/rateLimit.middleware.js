@@ -104,8 +104,49 @@ const jobRateLimiter = rateLimit({
   },
 });
 
+/**
+ * Rate limiter for printer list querying (GET /api/printers)
+ */
+const printerRateLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 15, // limit each IP to 15 requests per minute
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: new ResilientRedisStore({
+    prefix: "printsafe:v1:rl:printer:",
+  }),
+  handler: (req, res, next, options) => {
+    return res.status(options.statusCode).json({
+      success: false,
+      message: "Too many printer queries from this IP. Please try again later.",
+    });
+  },
+});
+
+function limitPublicRequests(name, windowMs, limit, message) {
+  return rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: new ResilientRedisStore({ prefix: `printsafe:v1:rl:${name}:` }),
+    handler: (req, res, next, options) => res.status(options.statusCode).json({ success: false, message }),
+  });
+}
+
+const loginRateLimiter = limitPublicRequests("login", 15 * 60_000, 15,
+  "Too many sign-in attempts. Please try again later.");
+const publicReadRateLimiter = limitPublicRequests("public-read", 60_000, 120,
+  "Too many requests. Please try again later.");
+const qrRateLimiter = limitPublicRequests("qr-image", 60_000, 30,
+  "Too many QR code requests. Please try again later.");
+
 module.exports = {
   sessionRateLimiter,
   jobRateLimiter,
+  printerRateLimiter,
+  loginRateLimiter,
+  publicReadRateLimiter,
+  qrRateLimiter,
   ResilientRedisStore,
 };

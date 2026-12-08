@@ -1,9 +1,21 @@
 const { io } = require("socket.io-client");
 
-const socket = io("http://localhost:5000");
+const token = process.env.SOCKET_TEST_TOKEN || null;
+
+const socket = io("http://localhost:5000", {
+  auth: token ? { token } : {},
+});
 
 socket.on("connect", () => {
   console.log("Connected to socket server:", socket.id);
+});
+
+socket.on("shop:joined", (payload) => {
+  console.log("Joined shop room:", payload);
+});
+
+socket.on("join:error", (payload) => {
+  console.warn("Join rejected:", payload);
 });
 
 socket.on("job:created", (payload) => {
