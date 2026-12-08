@@ -8,7 +8,8 @@ const AppError = require("../utils/AppError");
 const { isValidUuid, isPdfMimeType } = require("../utils/validators");
 
 const { getEligibleSession } = require("../modules/session/session.service");
-const { newUploadStagingPath } = require("../modules/jobs/fileStorage");
+const { newUploadStagingPath, STAGING_ROOT } = require("../modules/jobs/fileStorage");
+const { handoffArtifact } = require("../modules/cleanup/purge.service");
 const logger = require("../utils/logger");
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
@@ -28,11 +29,11 @@ const sanitizeFilename = (filename) => {
 
 const discardStagedUpload = async (file) => {
   if (!file?.path) return;
-  try {
-    await fs.unlink(file.path);
-  } catch (error) {
-    if (error.code !== "ENOENT") logger.error({ code: error.code }, "Failed to remove staged upload");
+  if (path.relative(STAGING_ROOT, path.dirname(file.path)) !== "") {
+    logger.error("Staged upload path could not be verified. Preserving it for review.");
+    return;
   }
+  await handoffArtifact({ kind: "STAGED", key: path.basename(file.path) });
 };
 
 const stageUpload = async (req, file) => {
@@ -44,7 +45,7 @@ const stageUpload = async (req, file) => {
   const session = await getEligibleSession(sessionId);
   if (req.aborted || file.stream.destroyed) throw new AppError("Upload was interrupted", 400);
 
-  const stagingPath = newUploadStagingPath();
+  const stagingPath = await newUploadStagingPath();
   const handle = await fs.open(stagingPath, "wx", 0o600);
   const stream = handle.createWriteStream();
   try {

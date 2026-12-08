@@ -31,7 +31,8 @@ const {
 const {
   countPdfPages, loadSourcePdf, parsePageRange, resolvePageNumbers, extractPdfPages,
 } = require("./pdfUtils");
-const { getJobFilePath } = require("./fileStorage");
+const { getJobFilePath, ensureSessionDirectory } = require("./fileStorage");
+const { enqueueSource, tryPurge, handoffArtifact } = require("../cleanup/purge.service");
 
 const validatePdfSignature = async (filePath) => {
   const fileHandle = await fs.open(filePath, "r");
@@ -45,17 +46,6 @@ const validatePdfSignature = async (filePath) => {
     }
   } finally {
     await fileHandle.close();
-  }
-};
-
-const removeUploadedFile = async (filePath) => {
-  try {
-    await fs.unlink(filePath);
-  } catch (error) {
-    if (error.code !== "ENOENT") {
-      const relativePath = path.relative(path.join(__dirname, "../../../"), filePath);
-      logger.error(error, "Failed to remove uploaded file", { relativePath });
-    }
   }
 };
 
@@ -75,7 +65,7 @@ const createPrintJob = async ({ sessionId, uploadedFile, isInterrupted = () => f
     const { job } = await withSessionLock(sessionId, async (client, session) => {
       assertSessionEligible(session);
       assertConnected();
-      await fs.mkdir(path.dirname(finalPath), { recursive: true });
+      await ensureSessionDirectory(sessionId);
       await fs.copyFile(uploadedFile.path, finalPath, constants.COPYFILE_EXCL);
       published = true;
       assertConnected();
@@ -104,7 +94,9 @@ const createPrintJob = async ({ sessionId, uploadedFile, isInterrupted = () => f
         logger.warn("Could not verify upload commit. Preserving document for reconciliation.");
       }
     }
-    if (canRemove) await removeUploadedFile(finalPath);
+    if (canRemove) {
+      await handoffArtifact({ kind: "SOURCE", key: storageKey, sessionId });
+    }
     throw error;
   }
 };
@@ -174,6 +166,7 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
 
   let tempExtractPath;
   let printingJob;
+  let submissionPossible = false;
   acquirePrinterLock(printerName);
   try {
     printingJob = await withSessionLock(existingJob.session_id, async (client, session) => {
@@ -189,19 +182,33 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
 
     if (sourceError) throw sourceError;
     if (selection.kind === "subset") {
-      tempExtractPath = path.join(path.dirname(filePath), `extract-${Date.now()}-${randomUUID()}.pdf`);
+      await ensureSessionDirectory(existingJob.session_id);
+      const output = path.join(path.dirname(filePath), "extract-" + Date.now() + "-" + randomUUID() + ".pdf");
+      const handle = await fs.open(output, "wx", 0o600);
+      tempExtractPath = output;
+      await handle.close();
       await extractPdfPages(sourcePdf, tempExtractPath, pageNumbers);
     }
 
     const submissionPath = selection.kind === "all" ? filePath : tempExtractPath;
     for (let i = 0; i < copies; i += 1) {
-      await printPdf(submissionPath, printerName);
+      submissionPossible = true;
+      try {
+        await printPdf(submissionPath, printerName);
+      } catch (error) {
+        // The adapter delegates to execFile. Its first child failing to spawn means it could not submit.
+        const launchFailed = error?.code === "ENOENT" && typeof error.path === "string" &&
+          error.syscall === "spawn " + error.path && Array.isArray(error.spawnargs);
+        if (i === 0 && launchFailed) submissionPossible = false;
+        throw error;
+      }
     }
 
-    const printedJob = await markPendingJobPrinted(jobId);
-    if (!printedJob) {
-      throw new AppError("Failed to update job status to PRINTED in database", 500);
-    }
+    const { job: printedJob, artifact } = await withSessionLock(existingJob.session_id, async client => {
+      const job = await markPendingJobPrinted(jobId, client);
+      if (!job) throw new AppError("Failed to update job status to PRINTED in database", 500);
+      return { job, artifact: await enqueueSource(client, job) };
+    }, ({ job }) => emitJobPrinted(job));
 
     if (isRetry) {
       logger.info({
@@ -213,19 +220,20 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
       }, "Print retry succeeded");
     }
 
-    await removeUploadedFile(filePath);
-    emitJobPrinted(printedJob);
+    await tryPurge(artifact);
 
     return printedJob;
   } catch (error) {
     logger.error({ jobId, error: error.message }, "Error during print execution");
 
-    if (printingJob) {
-      const settled = await withSessionLock(existingJob.session_id, (client, session) =>
-        settleFailedPrint(jobId, existingJob.session_id, error.message || "Failed to print document.",
-          session?.status === "ACTIVE" && !session.deadline_passed, client));
-      if (settled?.status === "DELETED") {
-        await removeUploadedFile(filePath);
+    if (printingJob && !submissionPossible) {
+      const { settled, artifact } = await withSessionLock(existingJob.session_id, async (client, session) => {
+        const settled = await settleFailedPrint(jobId, existingJob.session_id, error.message || "Failed to print document.",
+          session?.status === "ACTIVE" && !session.deadline_passed, client);
+        return { settled, artifact: settled?.status === "DELETED" ? await enqueueSource(client, settled) : null };
+      });
+      if (artifact) {
+        await tryPurge(artifact);
         emitJobDeleted(settled);
       } else if (settled) {
         emitJobFailed(settled);
@@ -247,34 +255,30 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
   } finally {
     releasePrinterLock(printerName);
     if (tempExtractPath) {
-      await removeUploadedFile(tempExtractPath);
+      const sessionId = existingJob.session_id;
+      await handoffArtifact({ kind: "EXTRACT", key: "sessions/" + sessionId + "/" + path.basename(tempExtractPath),
+        sessionId, jobId });
     }
   }
 };
 
 const deleteJob = async (jobId) => {
   const existingJob = await findJobById(jobId);
+  if (!existingJob) throw new AppError("Job not found", 404);
 
-  if (!existingJob) {
-    throw new AppError("Job not found", 404);
-  }
-
-  if (!["PENDING", "PRINTING", "PRINTED", "FAILED"].includes(existingJob.status)) {
-    throw new AppError("Job status does not allow deletion", 409);
-  }
-
-  const filePath = getJobFilePath(existingJob.session_id, existingJob.storage_key);
-  await removeUploadedFile(filePath);
-
-  const deletedJob = await markJobDeleted(jobId);
-
-  if (!deletedJob) {
-    throw new AppError("Job could not be deleted", 409);
-  }
-
-  emitJobDeleted(deletedJob);
-
-  return deletedJob;
+  const { job, artifact } = await withSessionLock(existingJob.session_id, async client => {
+    const current = await findJobById(jobId, client);
+    if (!current) throw new AppError("Job not found", 404);
+    if (current.status === "PRINTING") throw new AppError("A printing job cannot be deleted", 409);
+    if (!["PENDING", "PRINTED", "FAILED"].includes(current.status)) {
+      throw new AppError("Job status does not allow deletion", 409);
+    }
+    const job = await markJobDeleted(jobId, client);
+    if (!job) throw new AppError("Job could not be deleted", 409);
+    return { job, artifact: await enqueueSource(client, job) };
+  }, ({ job }) => emitJobDeleted(job));
+  await tryPurge(artifact);
+  return job;
 };
 
 const getJobById = async (jobId) => {
@@ -326,5 +330,4 @@ module.exports = {
   getJobsForSession,
   getJobPreviewPath,
   assertJobShopAccess,
-  removeUploadedFile,
 };

@@ -487,8 +487,7 @@ export const QueuePage: React.FC = () => {
                     Printing Completed!
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    The print job was successfully processed and the file has been purged from
-                    system memory.
+                    Printing completed and the document is no longer available in PrintSafe. File removal may still be pending.
                   </p>
                 </div>
                 <div className="pt-2">
@@ -515,8 +514,7 @@ export const QueuePage: React.FC = () => {
               Delete Document
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-              Are you sure you want to permanently delete this document? This action will purge
-              the file from system storage and cannot be undone.
+              Delete this job? The document will no longer be available in PrintSafe. File removal may still be pending.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex gap-2 pt-4">
@@ -537,7 +535,7 @@ export const QueuePage: React.FC = () => {
               disabled={isActionLoading}
               className="flex-1 h-9 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-500 text-white shadow-sm"
             >
-              Delete Permanently
+              Delete Job
             </Button>
           </DialogFooter>
         </DialogContent>

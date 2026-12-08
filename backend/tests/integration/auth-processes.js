@@ -10,6 +10,16 @@ const fixtureStartupTimeoutMs = 8000;
 // Cold Windows runs took about 30 seconds including 22 isolated seed subprocesses and
 // two fixture startups. Keep headroom for that cumulative work while bounding each phase.
 const authStageTimeoutMs = 60_000;
+const fixtureDiagnostics = new Set([
+  "fixture-bootstrap", "fixture-entry-loading-started", "fixture-entry-loading-completed",
+  "application-module-loading-started", "application-module-loading-completed",
+  "redis-connection-started", "redis-connection-completed", "http-listener-started",
+  "http-listening", "readiness-ipc-sent",
+]);
+
+function isDiagnosticChannel(message) {
+  return message?.type === "fixture-diagnostic";
+}
 
 function ownChild(file, args, options, graceMs, capture = false) {
   const child = fork(file, args, {
@@ -49,9 +59,17 @@ function ownChild(file, args, options, graceMs, capture = false) {
 async function waitForFixtureReady(fixture, timeoutMs = fixtureStartupTimeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error(`Auth fixture startup timed out (${timeoutMs} ms)`)), timeoutMs);
+  let receive;
+  const ready = new Promise(resolve => {
+    receive = message => {
+      if (!isDiagnosticChannel(message)) resolve(message);
+    };
+    fixture.child.on("message", receive);
+  });
   try {
-    const [{ port }] = await Promise.race([
-      once(fixture.child, "message", { signal: controller.signal }),
+    const { port } = await Promise.race([
+      ready,
+      once(controller.signal, "abort").then(() => { throw controller.signal.reason; }),
       fixture.exited.then(() => { throw new Error("Auth fixture exited before listening"); }),
     ]);
     if (!Number.isInteger(port) || port <= 1024 || port > 65535) throw new Error("Invalid fixture port");
@@ -60,6 +78,7 @@ async function waitForFixtureReady(fixture, timeoutMs = fixtureStartupTimeoutMs)
     throw controller.signal.aborted ? controller.signal.reason : error;
   } finally {
     clearTimeout(timer);
+    fixture.child.off("message", receive);
     controller.abort();
   }
 }
@@ -75,6 +94,9 @@ async function runAuthStage({ cwd, env, signal, onFixture = () => {}, onFixtureS
   let firstFailure;
   let ready = false;
   let readinessCount = 0;
+  let fixtureStarts = 0;
+  let fixtureMilestone;
+  let reportFixture;
   const elapsed = since => Math.round(performance.now() - since);
   const begin = (name, limit) => {
     active = { name, started: performance.now(), limit };
@@ -90,7 +112,8 @@ async function runAuthStage({ cwd, env, signal, onFixture = () => {}, onFixtureS
     const describe = (name, duration, limit) => `${name} (${duration} ms${limit ? `, deadline ${limit} ms` : ""})`;
     const current = describe(active.name, elapsed(active.started), active.limit);
     const failure = firstFailure ? `, firstFailure=${describe(firstFailure.name, firstFailure.duration, firstFailure.limit)}` : "";
-    return `active=${current}, lastCompleted=${last}, fixtureReady=${ready}, fixturesReady=${readinessCount}${failure}`;
+    const progress = fixtureMilestone ? `, lastFixtureMilestone=${fixtureMilestone}` : "";
+    return `active=${current}, lastCompleted=${last}, fixtureReady=${ready}, fixturesReady=${readinessCount}${progress}${failure}`;
   };
   begin("auth-stage-start", timeoutMs);
   const stage = ownChild(stageFile, stageArgs, { cwd, env }, graceMs, true);
@@ -145,20 +168,46 @@ async function runAuthStage({ cwd, env, signal, onFixture = () => {}, onFixtureS
             NODE_PATH: path.resolve(__dirname, "../../node_modules"),
             JWT_SECRET: message.mode === "test" ? env.JWT_SECRET : randomBytes(32).toString("hex") },
         }, graceMs);
+        const attempt = ++fixtureStarts;
+        const purpose = attempt === 1 ? "initial" : "restart";
+        const startTime = active.started;
+        const seen = new Set();
+        const report = name => {
+          if (seen.has(name)) return;
+          seen.add(name);
+          fixtureMilestone = name;
+          log(`Auth +${elapsed(started)} ms: fixture ${attempt} (${purpose}) ${name} (+${elapsed(startTime)} ms since start request).`);
+        };
+        reportFixture = report;
+        fixtureMilestone = undefined;
+        fixture.child.once("spawn", () => report("child-spawned"));
+        fixture.child.on("message", message => {
+          if (isDiagnosticChannel(message) && Object.keys(message).length === 2 && fixtureDiagnostics.has(message.event)) {
+            report(message.event);
+          }
+        });
+        fixture.exited.then(() => report("fixture-child-exit-confirmed"));
         const owned = { pid: fixture.child.pid, stagePid: stage.child.pid };
         onFixtureStart(owned);
         const port = await waitForFixtureReady(fixture, startupMs);
         if (!stopping) {
+          report("readiness-ipc-received");
           ready = true;
           readinessCount += 1;
           end(active.name, "completed");
-          executionTimer = setTimeout(() => fail(new Error(`Auth fixture execution timed out (${executionMs} ms)`)), executionMs);
+          executionTimer = setTimeout(() => {
+            report("fixture-execution-timed-out");
+            fail(new Error(`Auth fixture execution timed out (${executionMs} ms)`));
+          }, executionMs);
+          report("fixture-execution-started");
           onFixture({ ...owned, port });
         }
         return { port };
       }
       if (message?.action === "stop" && fixture) {
         clearTimeout(executionTimer);
+        reportFixture("fixture-execution-ended");
+        reportFixture("fixture-shutdown-started");
         begin("fixture-shutdown", graceMs + 5000);
         const result = await fixture.stop();
         fixture = undefined;
@@ -193,6 +242,7 @@ async function runAuthStage({ cwd, env, signal, onFixture = () => {}, onFixtureS
     clearTimeout(overallTimer);
     clearTimeout(executionTimer);
     const cleanupStarted = performance.now();
+    if (fixture) reportFixture("fixture-shutdown-started");
     const results = await Promise.allSettled([stage.stop(), fixture?.stop(), pending]);
     stage.child.stdout.destroy();
     for (const [index, name] of ["stage", "fixture"].entries()) {

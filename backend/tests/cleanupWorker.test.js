@@ -6,6 +6,8 @@ loadFakePrinter();
 const repository = require("../src/modules/session/session.repository");
 const sessionCleanup = require("../src/modules/session/session.close.service");
 const logger = require("../src/utils/logger");
+const purge = require("../src/modules/cleanup/purge.service");
+const reconciliation = require("../src/modules/cleanup/reconciliation.service");
 
 let discover;
 let expire;
@@ -27,8 +29,10 @@ function captureLogs(t) {
   return logs;
 }
 
-function startWorker(t) {
+function startWorker(t, { runPurge = async () => {}, reconcile = async () => {} } = {}) {
   const logs = captureLogs(t);
+  t.mock.method(purge, "runPurgeBatch", runPurge);
+  t.mock.method(reconciliation, "reconcileOrphanFiles", reconcile);
   let tick;
   t.mock.method(global, "setInterval", (callback, interval) => {
     assert.equal(interval, 60_000);
@@ -166,4 +170,41 @@ test("worker skips overlapping ticks and unlocks after completion or failure", a
   discover = () => { discoveries += 1; return next(); };
   await worker.tick();
   assert.equal(discoveries, 3);
+});
+
+test("file maintenance stays non-overlapping and cannot clear the session outage latch", async t => {
+  let entered;
+  let release;
+  const started = new Promise(resolve => { entered = resolve; });
+  const pending = new Promise(resolve => { release = resolve; });
+  let purges = 0;
+  let reconciliations = 0;
+  const worker = startWorker(t, {
+    runPurge: async () => {
+      purges += 1;
+      if (purges === 1) {
+        entered();
+        await pending;
+        throw unavailable;
+      }
+    },
+    reconcile: async () => { reconciliations += 1; },
+  });
+  discover = async () => { throw unavailable; };
+  const first = worker.tick();
+  await started;
+  await worker.tick();
+  assert.equal(purges, 1);
+  assert.equal(reconciliations, 0);
+  release();
+  await first;
+  plan([]);
+  await worker.tick();
+  assert.equal(purges, 2);
+  assert.equal(reconciliations, 2);
+  assert.equal(worker.warningCount(), 1);
+  assert.equal(worker.recoveryCount(), 0);
+  plan([["finished"]]);
+  await worker.tick();
+  assert.equal(worker.recoveryCount(), 1);
 });

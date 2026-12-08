@@ -17,14 +17,14 @@ const JOB_COLUMNS = `
   updated_at
 `;
 
-const findJobById = async (jobId) => {
+const findJobById = async (jobId, db = pool) => {
   const query = `
     SELECT ${JOB_COLUMNS}
     FROM jobs
     WHERE id = $1;
   `;
 
-  const result = await pool.query(query, [jobId]);
+  const result = await db.query(query, [jobId]);
   return result.rows[0] || null;
 };
 
@@ -42,7 +42,7 @@ const findJobWithShopById = async (jobId) => {
   return result.rows[0] || null;
 };
 
-const markPendingJobPrinted = async (jobId) => {
+const markPendingJobPrinted = async (jobId, db) => {
   const query = `
     UPDATE jobs
     SET
@@ -54,7 +54,7 @@ const markPendingJobPrinted = async (jobId) => {
     RETURNING ${JOB_COLUMNS};
   `;
 
-  const result = await pool.query(query, [jobId]);
+  const result = await db.query(query, [jobId]);
   return result.rows[0] || null;
 };
 

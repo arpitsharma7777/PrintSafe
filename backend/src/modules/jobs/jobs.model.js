@@ -203,7 +203,7 @@ const markJobPrinted = async (jobId) => {
   return result.rows[0];
 };
 
-const markJobDeleted = async (jobId) => {
+const markJobDeleted = async (jobId, db) => {
   const query = `
     UPDATE jobs
     SET
@@ -211,11 +211,11 @@ const markJobDeleted = async (jobId) => {
       deleted_at = NOW(),
       updated_at = NOW()
     WHERE id = $1
-      AND status IN ('PENDING', 'PRINTING', 'PRINTED', 'FAILED')
+      AND status IN ('PENDING', 'PRINTED', 'FAILED')
     RETURNING ${JOB_COLUMNS};
   `;
 
-  const result = await pool.query(query, [jobId]);
+  const result = await db.query(query, [jobId]);
   return result.rows[0];
 };
 

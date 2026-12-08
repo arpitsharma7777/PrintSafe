@@ -13,7 +13,6 @@ const app = require("./app");
 const env = require("./config/env");
 const { initSocket } = require("./socket/socket");
 const { startCleanupWorker } = require("./modules/cleanup/cleanup.worker");
-const { reconcileOrphanFiles } = require("./modules/cleanup/reconciliation.service");
 const { connectRedis, disconnectRedis } = require("./config/redis");
 const pool = require("./config/db");
 const logger = require("./utils/logger");
@@ -28,12 +27,6 @@ startCleanupWorker();
 const startServer = async () => {
   // Connect to Redis (fails gracefully, won't crash process if down)
   await connectRedis();
-
-  try {
-    await reconcileOrphanFiles();
-  } catch (error) {
-    logger.error(error, "Startup reconciliation failed");
-  }
 
   const server = httpServer.listen(env.port, () => {
     logger.info(`Server running on port ${env.port}`);

@@ -7,7 +7,7 @@ A Secure, Real-Time Print Transfer System with Automatic Data Deletion
 - Multi-shop operator auth complete
 - Frontend dashboard complete (Queue, History, Settings)
 - PDF preview + print options (copies, page range) complete
-- Session lifecycle + close/purge complete
+- Session lifecycle with tracked document removal
 - Unit tests for PDF utils + validators complete
 - Deployment: pending (out of scope)
 
@@ -78,8 +78,8 @@ From the repository root, run `node backend/tests/integration/run.js --auth` to 
 - `GET /api/jobs/:jobId/preview` — operator PDF preview
 - `GET /api/jobs/history` — operator history with filters/pagination
 - `PATCH /api/jobs/:jobId/print` — print with required `printerName`, `copies`, and `pageRange`
-- `PATCH /api/jobs/:jobId/delete` — soft-delete + purge file
-- `PATCH /api/sessions/:sessionId/close` — close session + purge jobs/files
+- `PATCH /api/jobs/:jobId/delete` — mark the job deleted and queue file removal
+- `PATCH /api/sessions/:sessionId/close` — close the session and queue eligible document removal
 - `GET/PATCH /api/shops/:shopSlug/profile`, `PATCH /api/shops/:shopSlug/settings`
 - `GET /api/shops/:shopSlug/qr` — QR PNG
 - Socket rooms: `shop:{shopId}` with events `job:created|printing|printed|deleted|failed`
@@ -90,10 +90,34 @@ Send all three fields, for example `{"printerName":"Office printer","copies":1,"
 
 `copies` must be a JSON integer from 1 through 20. Missing settings, empty selections, malformed or reversed ranges, and pages beyond the actual PDF page count return HTTP 400. Direct API callers must send both options explicitly and use a number for copies.
 
+## Document removal
+
+Apply additive migration `006_document_purges.sql` before starting this backend version. Printing, logical deletion, and session closure do not confirm physical removal. The cleanup worker records `REMOVED` when unlink succeeds and `ALREADY_ABSENT` when it verifies the managed path has no file. An ordinary unlink does not perform forensic secure erasure.
+
+The worker runs once a minute, takes up to 20 due artifacts per tick, and makes at most six removal attempts per artifact. Retry delays are 1, 5, 15, 60, and 240 minutes. A durable claim lasts two minutes and a filesystem guard prevents overlapping removal while a worker holds the path. When PostgreSQL cannot record a known unstarted claim, a token-specific receipt lets a later worker refund its reservation. If both records are unavailable, preserve the uncertainty. A failed or uncertain final attempt stops automatic removal. Recovery can still record confirmed absence. Completed and failed records are retained without automatic expiry so operators can review the outcome.
+
+Keep `backend/uploads`, including `.staging` and `.purge-locks`, on a local volume writable only by the app and authorized operators. The worker refuses redirected directories, symbolic links, junctions, hard-linked files, and changed file identities. Portable path checks do not defend against a local user who can replace paths concurrently. Preserve storage permissions and use one managed root per installation.
+
+The online reconciliation pass considers at most 20 terminal database records per tick. It enqueues only verified published sources with a known terminal record, no live references, and a minimum age of 24 hours. Known purge obligations have no discovery-age delay. Unmatched files, untracked staging and extract remnants, unknown legacy paths, and artifacts with uncertain ownership remain in place.
+
+### Failed or abandoned cleanup
+
+Through authorized database access, identify the obligation by its job or session ID and inspect `state`, `last_outcome`, `error_code`, and `attempt_count` in `document_purges`. Stop all writers, workers, and active printer operations before reviewing a stale guard, unmatched file, or uncertain final attempt. Verify the managed root, exact relative artifact, file identity, and live database references. A guard file is keyed by SHA-256 of the artifact kind, a colon, and its canonical key. Clear only a guard proven abandoned, after confirming its owning operations have stopped. Avoid live aliases and recursive deletion. If ownership is established, an authorized operator can remove the exact file under quiescence and record the evidence. With absence verified, an authorized maintenance transaction can mark that exact failed record COMPLETE with outcome ALREADY_ABSENT and set its completion timestamp. Preserve its attempt count and clear its last error. Escalate unverifiable cases and preserve the artifact.
+
+### Protected print claims and missing owner records
+
+A job can remain PRINTING when the printer adapter may have accepted a submission and database settlement has not been confirmed. An ordinary retry or deletion cannot clear that claim. An authorized operator must reconcile available spooler evidence with the job and its purge obligation before approving a new submission or resolving the claim. Acknowledged application settlement records the adapter result and schedules cleanup. It does not confirm physical output or guarantee exactly-once printing.
+
+A durable source obligation can proceed after its owner records are removed only when it still has a recorded matching file identity and no live references. Without a session row, the worker briefly takes non-waiting shared locks on sessions, then jobs, during the eligibility check and unlink transaction. Contention defers the work. Preserve unmatched files and obligations with insufficient evidence for authorized review.
+
+### Rollback
+
+Quiesce writers, workers, and printers before restoring the prior application files. Keep migration 006 and its outstanding obligations. Preserve a record of pending, retrying, failed, and uncertain work before switching code. The previous startup scanner had unsafe removal behavior; keep it disabled or keep the old application stopped until the storage owner approves a verified quiesced recovery procedure. Restoring code cannot undo applied database constraints, accepted printer submissions, or file removal.
+
 ## Security Notes
 
 - Operators authenticate; customers use short-lived session IDs from QR
-- Jobs/sessions have TTL; cleanup worker + session close purge files
+- The session TTL defaults to 15 minutes. Eligible file removal is tracked separately from session and job status.
 - Every backend runtime requires a provisioned `JWT_SECRET`. Generate one locally and put it in the ignored backend `.env` or the deployment secret store. Do not copy it into source or logs.
 
 ```sh

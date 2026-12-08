@@ -16,7 +16,7 @@ export const ExpiredPage: React.FC = () => {
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed max-w-xs mx-auto">
             This session has expired. <br />
-            All uploaded files have been deleted.
+            Documents are no longer available in PrintSafe. File removal may still be pending.
           </p>
         </div>
 

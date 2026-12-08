@@ -1,13 +1,12 @@
 const logger = require("../../utils/logger");
 const { emitToShop } = require("../../socket/jobSocket");
 const SOCKET_EVENTS = require("../../socket/socketEvents");
-const { removeUploadedFile } = require("../jobs/jobs.service");
-const { getJobFilePath } = require("../jobs/fileStorage");
+const { BATCH_SIZE, enqueueSource, tryPurge } = require("../cleanup/purge.service");
 const { withSessionLock } = require("./session.repository");
 const { invalidateSessionCache } = require("./session.service");
 
 const endSession = async (sessionId, status) => {
-  const { session, jobs } = await withSessionLock(sessionId, async (client, state) => {
+  const { session, artifacts = [] } = await withSessionLock(sessionId, async (client, state) => {
     if (!state) return { session: null, jobs: [] };
     const { deadline_passed, ...session } = state;
     if (session.status !== "ACTIVE" || (status === "EXPIRED" && !deadline_passed)) {
@@ -29,7 +28,9 @@ const endSession = async (sessionId, status) => {
        RETURNING id, session_id, storage_key, status`,
       [sessionId]
     );
-    return { session: updated.rows[0], jobs: deleted.rows };
+    const artifacts = [];
+    for (const job of deleted.rows) artifacts.push(await enqueueSource(client, job));
+    return { session: updated.rows[0], jobs: deleted.rows, artifacts };
   }, ({ session, jobs }) => {
     for (const { id, session_id, status } of jobs) {
       try {
@@ -42,9 +43,7 @@ const endSession = async (sessionId, status) => {
 
   if (!session) return null;
   await invalidateSessionCache(sessionId);
-  for (const job of jobs) {
-    await removeUploadedFile(getJobFilePath(job.session_id, job.storage_key));
-  }
+  for (const artifact of artifacts.slice(0, BATCH_SIZE)) await tryPurge(artifact);
   return session;
 };
 

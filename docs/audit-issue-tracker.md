@@ -18,7 +18,7 @@ Baseline commit `ef7158211141f6ed62bbaf98bead5f64295c69f7` on `feature/beta-hard
 | PS-12 | High | Invalid print options can submit the full document | [Range parser](../backend/src/modules/jobs/pdfUtils.js#L29), [print service](../backend/src/modules/jobs/jobs.service.js#L164) | RESOLVED |
 | PS-13 | High | Print attempt durability and duplicate copies | [Spool submission](../backend/src/modules/jobs/jobs.service.js#L187) | Open |
 | PS-14 | High | Deletion races and printer-lock ownership | [Failure update](../backend/src/modules/jobs/jobs.repository.js#L88), [printer lock](../backend/src/modules/printer/printer.service.js#L51) | Open |
-| PS-15 | High | Purge confirmation, retry, and retention | [File deletion](../backend/src/modules/jobs/jobs.service.js#L47), [cleanup](../backend/src/modules/cleanup/cleanup.service.js#L20) | Open |
+| PS-15 | High | Purge confirmation, retry, and retention | [Purge service](../backend/src/modules/cleanup/purge.service.js), [migration 006](../backend/db/migrations/006_document_purges.sql), [recovery and rollback](../README.md#document-removal) | RESOLVED |
 | PS-16 | High | Per-shop printer authorization | [Printer routes](../backend/src/modules/printer/printer.routes.js#L9), [printer validation](../backend/src/modules/jobs/jobs.service.js#L118) | Open |
 | PS-17 | High | PDF preview API and worker version mismatch | [Preview component](../frontend/src/features/queue/components/PdfPreviewDialog.tsx#L11), [frontend lockfile](../frontend/package-lock.json) | RESOLVED |
 | PS-18 | Medium | API validation, error responses, and stream handling | [Preview stream](../backend/src/modules/jobs/jobs.controller.js#L72), [error handler](../backend/src/middleware/errorHandler.middleware.js#L3) | Open |
@@ -77,6 +77,25 @@ Direct API callers must now send an explicit `pageRange` and an integer `copies`
 **PS-17 was open at Phase 06 acceptance.** Isolated baseline and current stock builds both reproduced `Unknown action from worker: test`. The PDF.js API is version `6.3.289` and the stock worker is `6.4.299`. Matching-worker browser verification covered the print controls in the fixture. Stock-build PDF preview was broken at that point.
 
 An entirely missing HTTP body, invalid settings on an already `FAILED` job, and an injected extract-write failure still lack dedicated regression cases. Physical printer execution remains unverified. Integration submissions used a fake printer.
+
+## Phase 07, 07.1, and 07.2 acceptance
+
+**Phase 07 complete within the PS-15 scope. Independent acceptance APPROVED.** Logical deletion, session closure and expiry, and eligible print settlement record durable document purge obligations in the same database transaction. Removal follows commit. The purge worker processes bounded batches and makes at most six unlink attempts, with durable claim and restart recovery. Managed-path checks, recorded file identity, and filesystem guards protect active uploads, extracts, and print sources. Bounded database-backed reconciliation replaces the old startup scan. A missing-owner obligation can proceed with matching durable identity and verified absence of live references. Migration 006 enforces the purge state and outcome combinations. The frontend reports logical unavailability and distinguishes it from physical removal. [Document removal](../README.md#document-removal)
+
+Phase 07.1 added bounded diagnostics for Docker child exit, cancellation, fixture startup, restart, and cleanup while preserving existing deadlines. Phase 07.2 corrected the duplicate-submission path after a purge-write or settlement failure. Accepted or uncertain submissions retain a protected PRINTING claim when settlement fails. Acknowledged settlement commits PRINTED and its purge obligation together before emitting the ordered notification.
+
+| Verification | Accepted result |
+|---|---|
+| Independent backend and syntax checks | Normal parallel backend suite passed 75/75 and JavaScript syntax passed 73/73, both exit `0`. |
+| Consecutive standard lifecycle runs | Both exited `0` in 51.03 and 60.08 seconds. Each passed 28/28 groups, comprising 14 baseline, nine existing purge, and five targeted groups, including controlled backend restart recovery. |
+| Independent targeted probe | Exit `0`. An injected purge write failure returned HTTP 500 and preserved the source and PRINTING claim. Retry and deletion returned HTTP 409. Accepted fake-printer submissions stayed at one before and after retry. Missing-owner recovery reached COMPLETE with REMOVED on attempt two, and the unmatched sentinel survived. Seven invalid PostgreSQL cases were rejected with constraint violations. |
+| Migration and services | Fresh migrations 001 through 006 and disposable upgrade from 001 through 005 passed. Both schemas accepted 17 valid transitions and rejected 20 invalid combinations. Existing synthetic records survived the upgrade. Authenticated Redis returned PONG. Phase 01 authentication and demo-seed regression passed. Migration 006 remained absent from the persistent development database. |
+| Frontend | ESLint, both TypeScript checks, the production build, and stock-build PDF preview passed. The Phase 07.2 review reused this evidence after confirming the frontend inputs were unchanged. |
+| Rollback and resources | All 73 SHA-256 checks across eleven snapshots passed. Owned disposable containers, networks, volumes, temporary directories, and fixture and browser processes were absent after verification. Development PostgreSQL, its persistent volume, and the pre-existing legacy temporary directory were preserved. |
+
+Protected PRINTING claims can require authorized manual review. Full durable print-attempt evidence and automated recovery remain within PS-13. Adapter acceptance confirms submission. Physical output and exactly-once printing lack a guarantee. Artifacts with insufficient ownership evidence remain preserved for authorized review. Ordinary unlink provides no forensic-erasure guarantee. Abrupt termination can require ownership-verified recovery. Portable path checks depend on a private storage root and have limits against external path replacement. [Recovery and rollback](../README.md#failed-or-abandoned-cleanup)
+
+Phase 16 test-infrastructure observations remain open. They include intermittent fixture readiness timeouts, a historical credential-log timeout, a historical Compose child exit 130 with unconfirmed cause, a historical socket test stall, and a readiness diagnostic milestone that can be missed around fixture shutdown. Successful independent reruns support PS-15 acceptance while the causes of the historical intermittent failures remain unconfirmed.
 
 ## Phase 11A acceptance
 

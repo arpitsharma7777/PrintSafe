@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const test = require("node:test");
 const { createTempDirectory, onceAsync } = require("./fixtures");
-const { childEnvironment, runIntegration, withSignals } = require("./run");
+const { execute, childEnvironment, runIntegration, withSignals } = require("./run");
 
 const conflicting = Object.fromEntries([
   "PGOPTIONS", "PGHOST", "PGHOSTADDR", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGSERVICE",
@@ -16,7 +16,7 @@ const conflicting = Object.fromEntries([
 const makeResource = digit => digit.repeat(64);
 const unrelated = makeResource("9");
 
-function fakeRun({ failAt, interrupts, foreignOwner } = {}) {
+function fakeRun({ failAt, interrupts, foreignOwner, composeExit } = {}) {
   const events = new EventEmitter();
   const operations = [];
   const resources = new Map([[unrelated, { project: "separate-fixture", kind: "container" }]]);
@@ -46,6 +46,19 @@ function fakeRun({ failAt, interrupts, foreignOwner } = {}) {
       assert.ok(resources.has(makeResource("1")), "Cleanup must wait for the active command to settle");
     }
     if (failAt === operation) throw new Error("Injected " + operation + " failure");
+    if (operation === "Compose startup" && composeExit) {
+      return execute(process.execPath, ["-e", `process.stderr.write("synthetic-do-not-log-detail");process.exit(${composeExit})`],
+        { env: childEnvironment(process.env), cwd: directory }, operation);
+    }
+    if (operation === "Read owned startup health") {
+      const target = resources.get(args.at(-1));
+      return JSON.stringify({
+        "com.docker.compose.project": target.project,
+        "com.docker.compose.service": target.component,
+        "org.printsafe.test-run": composeEnv.PRINTSAFE_TEST_OWNER,
+        ignored: "synthetic-do-not-log-detail",
+      }) + "\n" + (target.component === "postgres" ? "created none" : "running starting");
+    }
     if (operation === "Read test PostgreSQL port") return "127.0.0.1:49152";
     if (operation === "Read test Redis port") return "127.0.0.1:49153";
     if (args.includes("ls")) {
@@ -69,7 +82,7 @@ function fakeRun({ failAt, interrupts, foreignOwner } = {}) {
   const run = () => withSignals(signal => runIntegration(signal, {
     exec, source: { ...conflicting, Path: "synthetic-path", DOCKER_CONFIG: "synthetic-docker-config" },
     log: line => log.push(line),
-  }), events);
+  }), events, line => log.push(line));
   return { run, events, operations, resources, checkEnvs, log, env: () => composeEnv, directory: () => directory };
 }
 
@@ -135,6 +148,7 @@ for (const [operation, signals, code, forbidden] of [
   test(`interrupt during ${operation} waits, cleans once, and skips later stages`, async () => {
     const fake = fakeRun({ interrupts: { operation, signals } });
     assert.equal(await fake.run(), code);
+    assert.ok(fake.log.includes(`Runner cancellation: received ${signals[0]} and completed cleanup.`));
     await assertClean(fake);
     assert.ok(!fake.operations.includes(forbidden));
   });
@@ -165,6 +179,33 @@ test("repeated calls share one cleanup and mismatched directory identity is refu
     await Promise.all([cleanup(), cleanup()]);
     await cleanup();
     assert.equal(calls, 1);
+  } finally {
+    await workspace.cleanup();
+  }
+});
+
+
+test("numeric Docker exit 130 remains a child failure and reports only owned health", async () => {
+  const fake = fakeRun({ composeExit: 130 });
+  await assert.rejects(fake.run(), error => {
+    assert.match(error.message, /Compose startup failed \(exit 130\)/);
+    assert.doesNotMatch(error.message, /synthetic-do-not-log-detail/);
+    return true;
+  });
+  assert.ok(fake.log.includes("Last verified owned postgres health: created none."));
+  assert.ok(fake.log.includes("Last verified owned redis health: running starting."));
+  assert.doesNotMatch(fake.log.join("\n"), /Runner cancellation|synthetic-do-not-log-detail/);
+  await assertClean(fake);
+});
+
+test("child diagnostics distinguish a spawn error and a deadline from an exit code", async () => {
+  const workspace = await createTempDirectory();
+  try {
+    const settings = { cwd: workspace.directory, env: childEnvironment(process.env) };
+    await assert.rejects(execute(path.join(workspace.directory, "missing-command"), [], settings, "Synthetic command"),
+      /spawn failure \(ENOENT\)/);
+    await assert.rejects(execute(process.execPath, ["-e", "setInterval(() => {}, 1000)"], settings, "Synthetic command", 100),
+      /command deadline exceeded \(100 ms\)/);
   } finally {
     await workspace.cleanup();
   }

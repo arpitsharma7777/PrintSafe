@@ -211,7 +211,7 @@ export const LiveStatusPage: React.FC = () => {
                 <div className="space-y-2 max-w-sm mx-auto">
                   <h2 className="text-2xl font-black text-slate-800 dark:text-slate-200">Printing Completed!</h2>
                   <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                    The file has been printed successfully and deleted from our system to protect your privacy.
+                    Printing completed. The document is no longer available in PrintSafe, and file removal may still be pending.
                   </p>
                 </div>
                 <div className="pt-2">
@@ -304,7 +304,7 @@ export const LiveStatusPage: React.FC = () => {
 
                 {/* Security alert strip */}
                 <div className="text-center p-3.5 bg-blue-50/50 dark:bg-blue-950/10 border border-blue-100 dark:border-blue-900/20 rounded-xl text-[10px] text-blue-700 dark:text-blue-400">
-                  🛡️ This file will be automatically deleted after printing is complete.
+                  🛡️ PrintSafe schedules file removal after printing.
                 </div>
 
                 {/* Footer shop contact detail */}

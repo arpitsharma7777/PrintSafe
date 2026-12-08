@@ -249,7 +249,7 @@ export const SessionEntryPage: React.FC = () => {
             </div>
 
             <div className="text-center p-3 bg-blue-50/50 dark:bg-blue-950/10 border border-blue-100 dark:border-blue-900/20 rounded-xl text-[10px] text-blue-700 dark:text-blue-400">
-              File will be deleted after printing or when the session ends.
+              PrintSafe schedules file removal after printing or when the session ends.
             </div>
           </CardContent>
         </Card>
@@ -315,7 +315,7 @@ export const SessionEntryPage: React.FC = () => {
             </div>
 
             <div className="text-center p-4 bg-emerald-50/30 dark:bg-emerald-950/10 border border-emerald-100 dark:border-emerald-900/20 rounded-xl text-[10px] text-emerald-700 dark:text-emerald-450 leading-relaxed select-none">
-              Files are deleted automatically after printing or when the session ends.
+              PrintSafe schedules file removal after printing or when the session ends.
             </div>
           </CardContent>
         </Card>

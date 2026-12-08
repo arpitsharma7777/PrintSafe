@@ -43,11 +43,15 @@ test("production HTTP logs redact login, logout, request and multiple response c
       }
     })().catch(() => { process.exitCode = 1; });`;
 
+  const started = performance.now();
   const result = spawnSync(process.execPath, ["-e", script, JSON.stringify(markers)], {
     cwd: path.resolve(__dirname, ".."), encoding: "utf8", timeout: 8000,
     env: { ...childEnvironment(process.env), NODE_ENV: "production", LOG_LEVEL: "info", JWT_SECRET: randomBytes(32).toString("hex") },
   });
-  assert.equal(result.status, 0, "Production-style fixture requests failed");
+  const safeField = value => /^[A-Z][A-Z0-9_]{0,39}$/.test(value || "") ? value : "none";
+  const elapsed = Math.round(performance.now() - started);
+  assert.equal(result.status, 0, "Production-style fixture requests failed " +
+    `(spawn error ${safeField(result.error?.code)}, status ${result.status}, signal ${safeField(result.signal)}, elapsed ${elapsed} ms)`);
   for (const marker of markers) assert.ok(!`${result.stdout}${result.stderr}`.includes(marker), "Credential leaked into a log");
   const logs = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
   for (const [route, status] of [["login", 200], ["logout", 200], ["me", 401]]) {

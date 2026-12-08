@@ -141,7 +141,7 @@ export const LandingPage: React.FC = () => {
               </div>
               <h3 className="font-bold text-sm">Auto Delete</h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Files are permanently deleted immediately after printing or expiry.
+                File removal is scheduled after printing or expiry. Removal can take longer if cleanup needs to retry.
               </p>
             </div>
           </div>

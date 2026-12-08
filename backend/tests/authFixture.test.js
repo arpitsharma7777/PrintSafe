@@ -2,10 +2,15 @@ const bufferedOutput = "fixture-output\n".repeat(10_000).trimEnd();
 
 if (process.argv[2] === "stage") {
   const mode = process.argv[3];
+  let starts = 0;
   process.on("message", message => {
     if (message.port && mode === "runtime failure") process.exit(7);
-    if (message.port && mode === "normal") process.send({ action: "stop" });
+    if (message.port && ["normal", "restart"].includes(mode)) {
+      starts++;
+      process.send({ action: "stop" });
+    }
     if (message.stopped) {
+      if (mode === "restart" && starts === 1) return process.send({ action: "start", mode: "test" });
       process.stdout.write(bufferedOutput);
       process.disconnect();
     }
@@ -41,7 +46,13 @@ if (process.argv[2] === "stage") {
     const source = path.join(directory, "auth-backend", "src");
     await fs.mkdir(source, { recursive: true });
     const program = kind === "startup failure" ? "process.exit(7);"
-      : kind === "never ready" ? "setInterval(() => {}, 1000);" : `
+      : kind === "never ready" ? `
+      process.send({type:"fixture-diagnostic",event:"redis-connection-started"});
+      setInterval(() => {
+        process.send({type:"fixture-diagnostic",event:"redis-connection-started"});
+        process.send({type:"fixture-diagnostic",event:"synthetic-do-not-log",detail:"synthetic-do-not-log"});
+        process.send({type:"fixture-diagnostic",event:"http-listening",port:32123});
+      }, 20);` : `
       const server = require('node:http').createServer((req, res) => res.end('fixture'));
       process.on('SIGTERM', () => ${kind === "unresponsive" ? "{ while (true) {} }" : "server.close()"});
       server.listen(0);`;
@@ -120,13 +131,37 @@ if (process.argv[2] === "stage") {
   test("fixture startup timeout reaps both processes before readiness", async () => withTempDirectory(async directory => {
     await writeFixture(directory, "never ready");
     let owned;
+    const lines = [];
     await assert.rejects(runAuthStage(stageOptions(directory, new AbortController(), {
-      stageArgs: ["stage", "stall"], startupMs: 350,
+      stageArgs: ["stage", "stall"], startupMs: 350, log: line => lines.push(line),
       onFixtureStart: info => { owned = info; },
       onFixture: () => assert.fail("Stalled fixture became ready"),
-    })), /Auth fixture startup timed out/);
+    })), /Auth fixture startup timed out \(350 ms\)/);
+    assert.doesNotMatch(lines.join("\n"), /synthetic-do-not-log|readiness-ipc-received/);
+    assert.match(lines.join("\n"), /fixture-child-exit-confirmed/);
     assert.ok(owned);
     assertPidsGone(owned);
+  }));
+
+  test("fixture readiness, controlled restart, child exit and output drain are reported", async () => withTempDirectory(async directory => {
+    await writeFixture(directory, "normal");
+    const lines = [];
+    const owned = [];
+    const result = await runAuthStage(stageOptions(directory, new AbortController(), {
+      stageArgs: ["stage", "restart"], log: line => lines.push(line), onFixture: info => owned.push(info),
+    }));
+    assert.equal(result, bufferedOutput);
+    assert.equal(owned.length, 2);
+    for (const [number, purpose] of [[1, "initial"], [2, "restart"]]) {
+      for (const event of ["child-spawned", "fixture-bootstrap", "fixture-entry-loading-started",
+        "fixture-entry-loading-completed", "http-listener-started", "http-listening",
+        "readiness-ipc-sent", "readiness-ipc-received", "fixture-execution-started",
+        "fixture-shutdown-started", "fixture-child-exit-confirmed"]) {
+        assert.ok(lines.some(line => line.includes(`fixture ${number} (${purpose}) ${event} (`)), event);
+      }
+    }
+    assert.ok(lines.some(line => line.includes("auth-stage-output-drain completed")));
+    for (const info of owned) await assertGone(info);
   }));
 
   test("auth timeout reaps unresponsive owned processes", async () => withTempDirectory(async directory => {
@@ -139,6 +174,7 @@ if (process.argv[2] === "stage") {
     })), /Auth fixture execution timed out \(350 ms\); active=stalled-probe \(\d+ ms, deadline 1000 ms\), lastCompleted=completed-probe, fixtureReady=true/);
     assert.match(lines.join("\n"), /owned stage cleanup: /);
     assert.match(lines.join("\n"), /owned fixture cleanup: /);
+    assert.match(lines.join("\n"), /fixture-execution-timed-out/);
     assert.ok(owned);
     await assertGone(owned);
   }));

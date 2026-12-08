@@ -19,6 +19,8 @@ function childEnvironment(source, docker = false) {
   return Object.fromEntries(Object.entries(source).filter(([key]) => system.test(key) || (docker && dockerConfig.test(key))));
 }
 
+class CommandFailure extends Error {}
+
 function execute(file, args, options, operation, timeout = 90_000) {
   return new Promise((resolve, reject) => {
     const child = spawn(file, args, {
@@ -30,7 +32,7 @@ function execute(file, args, options, operation, timeout = 90_000) {
       failure ??= reason;
       child.kill("SIGKILL");
     };
-    const timer = setTimeout(() => stop("timed out"), timeout);
+    const timer = setTimeout(() => stop(`command deadline exceeded (${timeout} ms)`), timeout);
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", chunk => {
       if (failure) return;
@@ -39,14 +41,17 @@ function execute(file, args, options, operation, timeout = 90_000) {
     });
     child.once("error", error => {
       if (file === "docker" && error.code === "ENOENT") {
-        return reject(new Error("Docker CLI is unavailable. Integration checks did not run."));
+        failure ??= "spawn failure (ENOENT): Docker CLI is unavailable";
+        return;
       }
-      failure ??= error.code || "subprocess error";
+      const code = /^[A-Z][A-Z0-9_]{0,39}$/.test(error.code || "") ? error.code : "UNKNOWN";
+      failure ??= `spawn failure (${code})`;
     });
     child.once("close", (code, signal) => {
       clearTimeout(timer);
       if (!failure && code === 0) return resolve(stdout.trim());
-      reject(new Error(`${operation} failed (${failure || signal || `exit ${code}`})`));
+      const outcome = signal ? `OS signal ${signal}` : `exit ${code}`;
+      reject(new CommandFailure(`${operation} failed (${failure || outcome})`));
     });
   });
 }
@@ -64,7 +69,7 @@ function parsePublishedPort(address) {
   return port;
 }
 
-function withSignals(task, events = process) {
+function withSignals(task, events = process, log = () => {}) {
   const controller = new AbortController();
   const onInterrupt = () => controller.abort(new Error("SIGINT"));
   const onTerminate = () => controller.abort(new Error("SIGTERM"));
@@ -72,7 +77,9 @@ function withSignals(task, events = process) {
   events.on("SIGTERM", onTerminate);
   return Promise.resolve().then(() => task(controller.signal)).then(() => 0, error => {
     if (!controller.signal.aborted || error !== controller.signal.reason) throw error;
-    return controller.signal.reason.message === "SIGINT" ? 130 : 143;
+    const signal = controller.signal.reason.message;
+    log(`Runner cancellation: received ${signal} and completed cleanup.`);
+    return signal === "SIGINT" ? 130 : 143;
   }).finally(() => {
     events.off("SIGINT", onInterrupt);
     events.off("SIGTERM", onTerminate);
@@ -90,8 +97,8 @@ async function selectDocker(source, exec) {
   for (const key of Object.keys(env)) {
     if (key.toUpperCase() === "DOCKER_CONTEXT") delete env[key];
   }
-  const docker = (args, operation, options = {}) => exec("docker", ["--host", endpoint, ...args],
-    { cwd: __dirname, env, ...options }, operation);
+  const docker = (args, operation, options = {}, timeout) => exec("docker", ["--host", endpoint, ...args],
+    { cwd: __dirname, env, ...options }, operation, timeout);
   return { context, endpoint, env, docker };
 }
 
@@ -131,6 +138,35 @@ async function removeProject(docker, { project, owner }) {
     "Disposable resources remain. Use the recovery record");
 }
 
+async function reportStartupHealth(docker, { project, owner }, log) {
+  try {
+    const output = await docker(["container", "ls", "--all", "--quiet", "--no-trunc",
+      "--filter", `label=com.docker.compose.project=${project}`], "List startup health containers", {}, 2000);
+    const ids = output ? output.split(/\s+/) : [];
+    if (ids.length > 2 || !ids.every(id => /^[a-f0-9]{64}$/.test(id))) throw new Error("Invalid inventory");
+    const states = await Promise.all(ids.map(async id => {
+      const details = await docker(["container", "inspect", "--format",
+        "{{json .Config.Labels}}\n{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}", id],
+      "Read owned startup health", {}, 2000);
+      const [labelLine, state] = details.split(/\r?\n/);
+      const labels = JSON.parse(labelLine);
+      const service = labels?.["com.docker.compose.service"];
+      if (labels?.["com.docker.compose.project"] !== project || labels[ownerLabel] !== owner ||
+          !["postgres", "redis"].includes(service) ||
+          !/^(created|running|paused|restarting|removing|exited|dead) (none|starting|healthy|unhealthy)$/.test(state || "")) {
+        return null;
+      }
+      return [service, state];
+    }));
+    for (const service of ["postgres", "redis"]) {
+      const matching = states.filter(entry => entry?.[0] === service);
+      log(`Last verified owned ${service} health: ${matching.length === 1 ? matching[0][1] : "unavailable"}.`);
+    }
+  } catch {
+    log("Last verified owned service health: unavailable.");
+  }
+}
+
 async function runIntegration(signal, { source = process.env, exec = execute, log = console.log, auth = false, uploadLifecycle = false } = {}) {
   const { context, endpoint, env, docker } = await selectDocker(source, exec);
   signal.throwIfAborted();
@@ -159,11 +195,17 @@ async function runIntegration(signal, { source = process.env, exec = execute, lo
         await removeProject(docker, record);
         log(`Cleaned disposable Docker project ${project}.`);
       } catch {
+        log("Owned Docker cleanup unconfirmed.");
         throw new Error(`Could not confirm Docker cleanup. Recovery directory: ${directory}`);
       }
     }
-    await workspace.cleanup();
-    log("Removed disposable temporary directory.");
+    try {
+      await workspace.cleanup();
+      log("Removed disposable temporary directory.");
+    } catch (error) {
+      log("Owned temporary directory cleanup unconfirmed.");
+      throw error;
+    }
   });
 
   try {
@@ -178,7 +220,16 @@ async function runIntegration(signal, { source = process.env, exec = execute, lo
     signal.throwIfAborted();
     log(`Starting disposable Compose project ${project} in context ${context}. Recovery directory: ${directory}`);
     started = true;
-    await compose(["up", "--detach", "--pull", "never", "--no-recreate", "--wait", "--wait-timeout", "60"], "Compose startup");
+    try {
+      await compose(["up", "--detach", "--pull", "never", "--no-recreate", "--wait", "--wait-timeout", "60"], "Compose startup");
+    } catch (error) {
+      if (signal.aborted && error instanceof CommandFailure) {
+        log(`Compose startup also failed during runner cancellation: ${error.message}`);
+      }
+      await reportStartupHealth(docker, record, log);
+      throw error;
+    }
+    log("Compose confirmed owned PostgreSQL and Redis healthy.");
     signal.throwIfAborted();
     const pgPort = parsePublishedPort(await compose(["port", "postgres", "5432"], "Read test PostgreSQL port"));
     signal.throwIfAborted();
@@ -257,7 +308,7 @@ if (require.main === module) {
     signal.throwIfAborted();
     await recover(args[1]);
     signal.throwIfAborted();
-  }).then(code => {
+  }, process, console.log).then(code => {
     process.exitCode = code;
     if (code) console.error(`Integration run interrupted (exit ${code}).`);
   }, error => {
@@ -266,4 +317,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { childEnvironment, isLocalDockerEndpoint, parsePublishedPort, removeProject, runIntegration, withSignals };
+module.exports = { execute, childEnvironment, isLocalDockerEndpoint, parsePublishedPort, removeProject, runIntegration, withSignals };
