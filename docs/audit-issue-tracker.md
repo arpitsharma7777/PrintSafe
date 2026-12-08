@@ -11,8 +11,8 @@ Baseline commit `ef7158211141f6ed62bbaf98bead5f64295c69f7` on `feature/beta-hard
 | PS-05 | High | Public job and shop metadata exposure | [Job routes](../backend/src/modules/jobs/jobs.routes.js#L48), [job columns](../backend/src/modules/jobs/jobs.model.js#L3) | Open |
 | PS-06 | High | Customer session cancellation authority | [Session routes](../backend/src/modules/session/session.routes.js#L64) | Open |
 | PS-07 | High | Missing limits on public request paths | [Login](../backend/src/modules/auth/auth.routes.js#L19), [QR route](../backend/src/modules/shop/shop.routes.js#L30) | Open |
-| PS-08 | High | Vulnerable public backend dependencies | [Backend lockfile](../backend/package-lock.json) | Open |
-| PS-09 | Medium | Frontend and build dependency advisories | [Frontend lockfile](../frontend/package-lock.json) | Open |
+| PS-08 | High | Vulnerable public backend dependencies | [Backend lockfile](../backend/package-lock.json) | PARTIAL |
+| PS-09 | Medium | Frontend and build dependency advisories | [Frontend lockfile](../frontend/package-lock.json) | PARTIAL |
 | PS-10 | High | Upload, preview, and print session eligibility | [Job service](../backend/src/modules/jobs/jobs.service.js#L60), [preview controller](../backend/src/modules/jobs/jobs.controller.js#L73), [session transaction](../backend/src/modules/session/session.repository.js#L50) | RESOLVED |
 | PS-11 | High | PDF validation and processing bounds | [PDF utils](../backend/src/modules/jobs/pdfUtils.js#L11), [upload limits](../backend/src/middleware/upload.middleware.js#L55) | Open |
 | PS-12 | High | Invalid print options can submit the full document | [Range parser](../backend/src/modules/jobs/pdfUtils.js#L29), [print service](../backend/src/modules/jobs/jobs.service.js#L164) | RESOLVED |
@@ -113,3 +113,7 @@ The preview dialog retains its same-module local worker initialization. `suspens
 The complete before-and-after npm advisory records matched, including affected packages and dependency paths. Both reports contained 27 findings, with one critical, 15 high, and 11 moderate. Neither PDF.js nor React-PDF appeared in either report. The existing findings remain unresolved under PS-09. This comparison covers advisory parity for these lockfiles. A broader assessment of frontend dependency security remains open.
 
 The late-fetch blob URL cleanup gap remains unresolved. Browser coverage used synthetic PDFs in headless Chrome on Windows. Cross-browser and cross-platform compatibility are only partially covered, and physical printer execution remains unverified. Future React-PDF or PDF.js changes must preserve API-worker compatibility. The existing PS-12 coverage gaps remain for an entirely missing HTTP body, invalid settings on an already `FAILED` job, and an injected extract-write failure.
+
+## Batch 1 dependency stabilization
+
+Backend production audit returned zero findings after the compatible updates. The backend development watcher now uses Node watch mode on the supported Node version. The full backend audit and both frontend audits still report one upstream advisory, GHSA-37g9-w4hg-h9qr, across three npm package entries. An upstream Socket.IO client dependency constraint still selects an affected Node `ws` version. No dependency override or client downgrade was applied. PS-08 and PS-09 remain PARTIAL. [Verification and limitations](audit-verification.md#batch-1)
