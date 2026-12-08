@@ -23,11 +23,11 @@ Baseline commit `ef7158211141f6ed62bbaf98bead5f64295c69f7` on `feature/beta-hard
 | PS-17 | High | PDF preview API and worker version mismatch | [Preview component](../frontend/src/features/queue/components/PdfPreviewDialog.tsx#L11), [frontend lockfile](../frontend/package-lock.json) | RESOLVED |
 | PS-18 | Medium | API validation, error responses, and stream handling | [Preview stream](../backend/src/modules/jobs/jobs.controller.js#L72), [error handler](../backend/src/middleware/errorHandler.middleware.js#L3) | RESOLVED |
 | PS-19 | Medium | Schema constraints and legacy migration assumptions | [Migration runner](../backend/db/migrate.js#L25), [legacy backfill](../backend/db/migrations/003_add_shop_id_to_sessions.sql#L1) | RESOLVED |
-| PS-20 | Medium | Queue, event, and cleanup scalability | [Queue and history queries](../backend/src/modules/jobs/jobs.model.js#L54), [cleanup worker](../backend/src/modules/cleanup/cleanup.worker.js#L10) | Open |
-| PS-21 | Medium | Customer cancellation and job status accuracy | [Live status](../frontend/src/pages/LiveStatusPage.tsx#L204), [customer cancel](../frontend/src/pages/SessionEntryPage.tsx#L150) | Open |
+| PS-20 | Medium | Queue, event, and cleanup scalability | [Queue and history queries](../backend/src/modules/jobs/jobs.model.js#L54), [cleanup worker](../backend/src/modules/cleanup/cleanup.worker.js#L10) | RESOLVED |
+| PS-21 | Medium | Customer cancellation and job status accuracy | [Live status](../frontend/src/pages/LiveStatusPage.tsx#L204), [customer cancel](../frontend/src/pages/SessionEntryPage.tsx#L150) | RESOLVED |
 | PS-22 | Medium | Dashboard shop context and real-time identity | [Queue page](../frontend/src/pages/QueuePage.tsx#L33), [socket provider](../frontend/src/sockets/SocketProvider.tsx#L6) | RESOLVED |
-| PS-23 | Medium | Responsive layout, keyboard access, and progress feedback | [Dashboard layout](../frontend/src/pages/QueuePage.tsx#L202), [upload control](../frontend/src/components/shared/UploadDropzone.tsx#L113) | Open |
-| PS-24 | Medium | Frontend bundle size and overlapping code paths | [Router](../frontend/src/router.tsx#L1), [job model](../backend/src/modules/jobs/jobs.model.js#L189) | Open |
+| PS-23 | Medium | Responsive layout, keyboard access, and progress feedback | [Dashboard layout](../frontend/src/pages/QueuePage.tsx#L202), [upload control](../frontend/src/components/shared/UploadDropzone.tsx#L113) | RESOLVED |
+| PS-24 | Medium | Frontend bundle size and overlapping code paths | [Router](../frontend/src/router.tsx#L1), [job model](../backend/src/modules/jobs/jobs.model.js#L189) | RESOLVED |
 | PS-25 | Medium | Integration and release coverage | [Backend tests](../backend/tests/), [frontend scripts](../frontend/package.json#L6) | Open |
 | PS-26 | High | Deployment, readiness, shutdown, and recovery | [Server entry point](../backend/src/server.js#L14), [Redis config](../backend/src/config/redis.js#L13) | Open |
 | PS-27 | Low | Documentation and configuration drift | [README](../README.md), [previous baseline](../AUDIT_BASELINE.md), [frontend README](../frontend/README.md) | Open |
@@ -127,3 +127,7 @@ PS-04 persists token-specific revocation and enforces socket expiry and revalida
 ## Batch 3 print and data reliability acceptance
 
 PS-13 and PS-14 record attempt ownership, acknowledged copies, and unresolved dispatch in PostgreSQL. An unresolved job remains protected. PS-16 filters each shop's printer inventory and checks the same policy before submitting. PS-18 validates history filters and job IDs and returns safe HTTP errors. PS-19 serializes migrations and validates the legacy schema and ownership mapping before adoption. Migration 008 is additive. Adapter acceptance is the completion boundary verified by this application. [Verification and limitations](audit-verification.md#batch-3)
+
+## Batch 4 UI and performance acceptance
+
+PS-20 bounds expiry discovery, adds queue and history index support, and coalesces shop-specific cache refreshes. PS-21 uses API responses for authoritative customer status and retains status after expiry. PS-23 adds mobile layout support, a keyboard upload control, and progress driven by actual transferred bytes. PS-24 splits route and PDF code, aborts obsolete preview requests, and cleans up preview object URLs. [Verification and limitations](audit-verification.md#batch-4)

@@ -9,8 +9,13 @@ export const useQueueSocket = (shopId?: string | null) => {
   useEffect(() => {
     if (!socket || !shopId) return;
 
+    let pending: ReturnType<typeof setTimeout> | undefined;
     const invalidateQueue = () => {
-      queryClient.invalidateQueries({ queryKey: ["jobs"] });
+      pending ??= setTimeout(() => {
+        pending = undefined;
+        void queryClient.invalidateQueries({ queryKey: ["jobs", shopId], exact: true });
+        void queryClient.invalidateQueries({ queryKey: ["jobs", "history", shopId] });
+      }, 50);
     };
 
     socket.on("connect", invalidateQueue);
@@ -21,6 +26,7 @@ export const useQueueSocket = (shopId?: string | null) => {
     socket.on("job:failed", invalidateQueue);
 
     return () => {
+      clearTimeout(pending);
       socket.off("connect", invalidateQueue);
       socket.off("job:created", invalidateQueue);
       socket.off("job:printing", invalidateQueue);

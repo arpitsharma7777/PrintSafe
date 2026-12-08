@@ -1,10 +1,13 @@
-const { findExpiredActiveSessions } = require("../session/session.repository");
+const { EXPIRY_SWEEP_SIZE, findExpiredActiveSessions } = require("../session/session.repository");
 const { expireSession } = require("../session/session.close.service");
 const logger = require("../../utils/logger");
 const { isDatabaseUnavailable } = require("../../config/databaseAvailability");
 
+let expiryCursor;
+
 const runSessionCleanup = async () => {
-  const expiredSessions = await findExpiredActiveSessions();
+  const expiredSessions = await findExpiredActiveSessions(expiryCursor);
+  expiryCursor = expiredSessions.length === EXPIRY_SWEEP_SIZE ? expiredSessions.at(-1) : undefined;
   const outcome = {
     discovered: expiredSessions.length,
     completed: 0,

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { lazy, Suspense, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useJobs, usePrintJob, useDeleteJob, usePrinters, type PrintOptions } from "../features/queue/api/jobs";
@@ -6,11 +6,11 @@ import { useShopProfile, useUpdateShopSettings } from "../features/shop/api/shop
 import { useQueueSocket } from "../features/queue/hooks/useQueueSocket";
 import { QueueStats } from "../features/queue/components/QueueStats";
 import { JobTable } from "../features/queue/components/JobTable";
-import { PdfPreviewDialog } from "../features/queue/components/PdfPreviewDialog";
 import { HistoryView } from "../features/queue/components/HistoryView";
 import { SettingsView } from "../features/queue/components/SettingsView";
 import { useSocket } from "../sockets/socketContext";
 import { useAuthStore } from "../store/authStore";
+import { useUiStore } from "../store/uiStore";
 import type { Job } from "../types";
 import {
   RefreshCw,
@@ -29,10 +29,14 @@ import {
 import { Button } from "../components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
 
+const PdfPreviewDialog = lazy(() => import("../features/queue/components/PdfPreviewDialog")
+  .then(module => ({ default: module.PdfPreviewDialog })));
+
 export const QueuePage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { status } = useSocket();
+  const previewJobId = useUiStore(state => state.activePreviewJobId);
 
   const operator = useAuthStore((s) => s.operator);
   const authShop = useAuthStore((s) => s.shop);
@@ -176,8 +180,8 @@ export const QueuePage: React.FC = () => {
   const pagesLabel = (n: number | null) => (n == null ? "—" : String(n));
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex font-sans">
-      <aside className="w-64 border-r bg-white dark:bg-slate-900 flex flex-col justify-between shrink-0 select-none">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row font-sans">
+      <aside className="w-full lg:w-64 border-b lg:border-b-0 lg:border-r bg-white dark:bg-slate-900 flex flex-col justify-between shrink-0 select-none">
         <div className="space-y-6 py-5">
           <div className="px-6 flex items-center gap-2">
             <CheckCircle2 className="h-6 w-6 text-blue-600 dark:text-blue-450" />
@@ -186,7 +190,7 @@ export const QueuePage: React.FC = () => {
             </span>
           </div>
 
-          <nav className="space-y-1 px-4">
+          <nav aria-label="Operator dashboard" className="grid grid-cols-2 gap-1 px-4 lg:block lg:space-y-1">
             {(
               [
                 ["dashboard", "Dashboard", LayoutDashboard],
@@ -197,6 +201,7 @@ export const QueuePage: React.FC = () => {
             ).map(([id, label, Icon]) => (
               <button
                 key={id}
+                aria-pressed={sidebarTab === id}
                 onClick={() => setSidebarTab(id)}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all duration-200 ${
                   sidebarTab === id
@@ -228,8 +233,8 @@ export const QueuePage: React.FC = () => {
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="border-b bg-white dark:bg-slate-900 px-6 py-4 flex items-center justify-between shadow-sm select-none">
-          <div className="flex items-center gap-6">
+        <header className="border-b bg-white dark:bg-slate-900 px-3 sm:px-6 py-4 flex flex-wrap gap-3 items-center justify-between shadow-sm select-none">
+          <div className="flex flex-wrap min-w-0 items-center gap-3 sm:gap-6">
             <div className="flex items-center gap-2">
               <h1 className="text-lg font-black tracking-tight text-slate-850 dark:text-slate-105">
                 {shopLoading ? "Loading shop..." : shopName}
@@ -242,7 +247,7 @@ export const QueuePage: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex items-center gap-2 pl-4 border-l">
+            <div className="flex min-w-0 items-center gap-2 sm:pl-4 sm:border-l">
               <label
                 htmlFor="printer-select"
                 className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider"
@@ -253,7 +258,7 @@ export const QueuePage: React.FC = () => {
                 id="printer-select"
                 value={effectivePrinter}
                 onChange={handlePrinterChange}
-                className="text-xs font-bold bg-slate-50 dark:bg-slate-800 border rounded-lg px-2.5 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="min-w-0 max-w-full text-xs font-bold bg-slate-50 dark:bg-slate-800 border rounded-lg px-2.5 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
               >
                 {printers.length === 0 ? (
                   <option value="">No printers found</option>
@@ -280,7 +285,7 @@ export const QueuePage: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 p-6 space-y-6 overflow-y-auto max-w-6xl w-full mx-auto">
+        <main className="flex-1 min-w-0 p-3 sm:p-6 space-y-6 overflow-y-auto max-w-6xl w-full mx-auto">
           {sidebarTab === "dashboard" ? (
             isLoading || shopLoading ? (
               <div className="space-y-6 animate-pulse">
@@ -316,12 +321,16 @@ export const QueuePage: React.FC = () => {
                   activePrintingId={printMutation.isPending ? printMutation.variables?.jobId : null}
                   activeDeletingId={deleteMutation.isPending ? deleteMutation.variables : null}
                 />
-                <PdfPreviewDialog
-                  jobs={jobs}
-                  onPrint={handlePrint}
-                  onDelete={handleDelete}
-                  isActionLoading={isActionLoading}
-                />
+                {previewJobId && (
+                  <Suspense fallback={<p role="status" className="text-sm">Loading PDF preview…</p>}>
+                    <PdfPreviewDialog
+                      jobs={jobs}
+                      onPrint={handlePrint}
+                      onDelete={handleDelete}
+                      isActionLoading={isActionLoading}
+                    />
+                  </Suspense>
+                )}
               </>
             )
           ) : sidebarTab === "qrcode" ? (

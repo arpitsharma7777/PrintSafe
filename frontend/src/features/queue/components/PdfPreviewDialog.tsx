@@ -54,6 +54,7 @@ const PreviewBody: React.FC<{
   const [rangeError, setRangeError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
     let revoked: string | null = null;
 
     const load = async () => {
@@ -62,16 +63,19 @@ const PreviewBody: React.FC<{
         const base = import.meta.env.VITE_API_URL || "/api";
         const response = await fetch(`${base}/jobs/${job.id}/preview`, {
           credentials: "include",
+          signal: controller.signal,
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         if (!response.ok) {
           throw new Error("Preview unavailable");
         }
         const blob = await response.blob();
+        if (controller.signal.aborted) return;
         revoked = URL.createObjectURL(blob);
         setPreviewUrl(revoked);
         setPreviewError(null);
       } catch (err) {
+        if (controller.signal.aborted) return;
         setPreviewError(
           err instanceof Error ? err.message : "Preview unavailable for this job."
         );
@@ -82,6 +86,7 @@ const PreviewBody: React.FC<{
     load();
 
     return () => {
+      controller.abort();
       if (revoked) URL.revokeObjectURL(revoked);
     };
   }, [job.id]);

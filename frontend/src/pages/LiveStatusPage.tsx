@@ -1,9 +1,9 @@
 import React, { useEffect } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link } from "react-router-dom";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { PageContainer } from "../components/shared/PageContainer";
 import { useJob } from "../features/queue/api/jobs";
-import type { Job, Session, ApiResponse } from "../types";
+import type { Session, ApiResponse } from "../types";
 import { useSocket } from "../sockets/socketContext";
 import { SessionTimer } from "../components/shared/SessionTimer";
 import { apiClient } from "../lib/apiClient";
@@ -30,12 +30,11 @@ interface StatusStep {
 
 export const LiveStatusPage: React.FC = () => {
   const { jobId } = useParams<{ jobId: string }>();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { socket } = useSocket();
 
   // 1. Fetch initial status from REST API with safety polling
-  const { data: job, isLoading, isError, error, refetch } = useJob(jobId);
+  const { data: job, dataUpdatedAt, isLoading, isError, error, refetch } = useJob(jobId);
 
   // Fetch session details when job is available to retrieve countdown details
   const { data: sessionData } = useQuery({
@@ -54,26 +53,19 @@ export const LiveStatusPage: React.FC = () => {
   useEffect(() => {
     if (!socket || !jobId) return;
 
-    const handleStatusSync = (payload: { job?: { id: string; status: string; updated_at: string } } | undefined) => {
-      const syncJob = payload?.job;
-      if (syncJob && syncJob.id === jobId) {
-        queryClient.setQueryData(["job", jobId], (oldJob: Job | undefined) => {
-          if (!oldJob) return oldJob;
-          return {
-            ...oldJob,
-            status: syncJob.status as Job["status"],
-            updated_at: syncJob.updated_at,
-          };
-        });
-      }
+    const refreshStatus = () => { void queryClient.invalidateQueries({ queryKey: ["job", jobId], exact: true }); };
+    const handleStatusSync = (payload: { job?: { id: string } } | undefined) => {
+      if (payload?.job?.id === jobId) refreshStatus();
     };
 
+    socket.on("connect", refreshStatus);
     socket.on("job:printing", handleStatusSync);
     socket.on("job:printed", handleStatusSync);
     socket.on("job:deleted", handleStatusSync);
     socket.on("job:failed", handleStatusSync);
 
     return () => {
+      socket.off("connect", refreshStatus);
       socket.off("job:printing", handleStatusSync);
       socket.off("job:printed", handleStatusSync);
       socket.off("job:deleted", handleStatusSync);
@@ -178,7 +170,6 @@ export const LiveStatusPage: React.FC = () => {
                 <SessionTimer
                   expiresAt={sessionData.session.expires_at}
                   initialServerTime={sessionData.serverTime}
-                  onExpire={() => navigate("/expired", { replace: true })}
                 />
               </div>
             )}
@@ -196,7 +187,7 @@ export const LiveStatusPage: React.FC = () => {
                 Status: <span className="text-blue-600 dark:text-blue-450">{job.status === "PRINTED" ? "Submitted" : job.status}</span>
               </h1>
               <span className="text-[10px] text-slate-400 font-mono">
-                Last Sync: {new Date(job.updated_at).toLocaleTimeString()}
+                Last sync: {new Date(dataUpdatedAt).toLocaleTimeString()}
               </span>
             </div>
           </CardHeader>
@@ -296,11 +287,11 @@ export const LiveStatusPage: React.FC = () => {
                   <div className="space-y-1 px-4">
                     <h3 className="text-base font-extrabold text-slate-800 dark:text-slate-200">
                       {job.status === "PENDING" && "Your document is in the queue"}
-                      {job.status === "PRINTING" && "Your document is being printed..."}
+                      {job.status === "PRINTING" && "Print submission is in progress"}
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs leading-relaxed mx-auto">
                       {job.status === "PENDING" && "Awaiting print execution by operator. Please wait."}
-                      {job.status === "PRINTING" && "Please wait. The operator is sending your document to the physical printer."}
+                      {job.status === "PRINTING" && "Wait for the printer response. If this status persists, ask the shop operator to review the attempt."}
                     </p>
                   </div>
                 </div>

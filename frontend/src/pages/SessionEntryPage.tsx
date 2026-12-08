@@ -98,6 +98,7 @@ export const SessionEntryPage: React.FC = () => {
     if (isError && error) {
       const status = (error as { response?: { status?: number } }).response?.status;
       if (status === 410) {
+        if (sessionId) clearCancellationGrant(sessionId);
         navigate("/expired", { replace: true });
       } else {
         const msg =
@@ -106,7 +107,7 @@ export const SessionEntryPage: React.FC = () => {
         navigate("/error", { state: { message: msg }, replace: true });
       }
     }
-  }, [isError, error, navigate]);
+  }, [isError, error, navigate, sessionId]);
 
   useEffect(() => {
     if (data?.session) {
@@ -161,7 +162,8 @@ export const SessionEntryPage: React.FC = () => {
       });
       clearCancellationGrant(sessionId);
       localStorage.removeItem(`printsafe_job_${sessionId}`);
-      queryClient.clear();
+      queryClient.removeQueries({ queryKey: ["jobs", "session", sessionId] });
+      queryClient.removeQueries({ queryKey: ["session", sessionId] });
       navigate("/expired", { replace: true });
     } catch {
       setCancelError("Could not cancel the session. Try again or ask the shop operator.");
@@ -292,6 +294,7 @@ export const SessionEntryPage: React.FC = () => {
 
           <CardContent className="p-6 space-y-6">
             <UploadDropzone
+              key={session.id}
               sessionId={session.id}
               onUploadSuccess={(newJob) => {
                 if (sessionId) {

@@ -10,6 +10,7 @@ const migrations = path.resolve(__dirname, "../../db/migrations");
 const purgeMigration = "006_document_purges.sql";
 const revocationMigration = "007_operator_session_revocations.sql";
 const printAttemptMigration = "008_print_attempts.sql";
+const queueMigration = "009_queue_indexes.sql";
 
 async function verifyPurgeStates(client) {
   const key = "printsafe-upload-00000000-0000-0000-0000-000000000006.pdf";
@@ -113,6 +114,9 @@ async function verifyPurgeUpgrade(client, filenames) {
     assert.deepEqual((await client.query("SELECT * FROM jobs WHERE id = $1", [job.id])).rows, [job]);
     assert.equal((await client.query("SELECT count(*)::int AS total FROM print_attempts")).rows[0].total, 0);
     await verifyPrintAttemptSchema(client);
+    assert.ok(filenames.includes(queueMigration));
+    await client.query(await fs.readFile(path.join(migrations, queueMigration), "utf8"));
+    await verifyQueueIndexes(client);
   } finally {
     await client.query("ROLLBACK");
   }
@@ -126,6 +130,38 @@ async function verifyPrintAttemptSchema(client) {
     "SELECT to_regclass(current_schema() || '.print_attempts_one_printer_owner_idx') IS NOT NULL AS printer_lock, " +
     "to_regclass(current_schema() || '.print_attempts_one_unresolved_job_idx') IS NOT NULL AS unresolved_job");
   assert.deepEqual(record, { printer_lock: true, unresolved_job: true });
+}
+
+async function verifyQueueIndexes(client) {
+  const { rows: [result] } = await client.query(
+    "SELECT to_regclass(current_schema() || '.sessions_active_expiry_scan_idx') IS NOT NULL AS expiry, " +
+    "to_regclass(current_schema() || '.sessions_active_shop_expiry_idx') IS NOT NULL AS shop, " +
+    "to_regclass(current_schema() || '.jobs_session_created_id_idx') IS NOT NULL AS jobs");
+  assert.deepEqual(result, { expiry: true, shop: true, jobs: true });
+}
+
+async function measureExpiryScan(client) {
+  await client.query("BEGIN");
+  try {
+    const { rows: [shop] } = await client.query("INSERT INTO shops (name, slug) VALUES ('Scan fixture', 'scan-fixture') RETURNING id");
+    await client.query(
+      "INSERT INTO sessions (shop_id, expires_at) SELECT $1, NOW() - n * INTERVAL '1 second' FROM generate_series(1, 4000) AS fixture(n)",
+      [shop.id]);
+    await client.query("ANALYZE sessions");
+    const measure = async sql => {
+      const { rows: [plan] } = await client.query("EXPLAIN (ANALYZE, FORMAT JSON) " + sql);
+      return plan["QUERY PLAN"][0];
+    };
+    const previous = await measure("SELECT id FROM sessions WHERE status = 'ACTIVE' AND expires_at <= clock_timestamp()");
+    const bounded = await measure("SELECT id, expires_at::text FROM sessions WHERE status = 'ACTIVE' AND expires_at <= statement_timestamp() ORDER BY sessions.expires_at, id LIMIT 100");
+    assert.equal(previous.Plan["Actual Rows"], 4000);
+    assert.equal(bounded.Plan["Actual Rows"], 100);
+    const node = bounded.Plan.Plans[0];
+    assert.equal(node["Index Name"], "sessions_active_expiry_scan_idx");
+    process.stdout.write(`PostgreSQL: expiry scan returned 4000 rows in ${previous["Execution Time"]} ms and bounded scan returned 100 in ${bounded["Execution Time"]} ms using the expiry index.\n`);
+  } finally {
+    await client.query("ROLLBACK");
+  }
 }
 
 async function verifyRevocationSchema(client) {
@@ -188,10 +224,12 @@ async function checkPostgres(stage) {
     assert.deepEqual(purge, { records: true, due: true, leases: true, storage: true });
     await verifyRevocationSchema(client);
     await verifyPrintAttemptSchema(client);
+    await verifyQueueIndexes(client);
     await client.query("BEGIN");
     try { await verifyPurgeStates(client); }
     finally { await client.query("ROLLBACK"); }
     await verifyPurgeUpgrade(client, expected);
+    await measureExpiryScan(client);
     process.stdout.write(`PostgreSQL: ${expected.length} migrations applied and recorded on the disposable database.\n`);
   } finally {
     await client.end();

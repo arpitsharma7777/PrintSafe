@@ -152,7 +152,11 @@ export const useJob = (jobId: string | undefined) => {
       return normalizeJob(response.data.data.job);
     },
     enabled: !!jobId,
-    refetchInterval: 30000,
+    refetchInterval: query => {
+      const status = query.state.data?.status;
+      if (status === "DELETED") return false;
+      return status === "PRINTED" ? 30_000 : 5_000;
+    },
     refetchOnWindowFocus: true,
   });
 };

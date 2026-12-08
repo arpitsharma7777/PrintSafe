@@ -22,18 +22,20 @@ const reserveNotification = (sessionId) => {
   };
 };
 
-/**
- * Finds all active sessions that have expired based on their expires_at timestamp.
- * @returns {Promise<Array<{ id: string }>>}
- */
-const findExpiredActiveSessions = async () => {
+const EXPIRY_SWEEP_SIZE = 100;
+
+const findExpiredActiveSessions = async (after) => {
+  const values = after ? [EXPIRY_SWEEP_SIZE, after.expires_at, after.id] : [EXPIRY_SWEEP_SIZE];
   const query = `
-    SELECT id
+    SELECT id, expires_at::text AS expires_at
     FROM sessions
     WHERE status = 'ACTIVE'
-      AND expires_at <= clock_timestamp();
+      AND expires_at <= statement_timestamp()
+      ${after ? "AND (expires_at, id) > ($2::timestamptz, $3::uuid)" : ""}
+    ORDER BY sessions.expires_at, id
+    LIMIT $1;
   `;
-  const result = await pool.query(query);
+  const result = await pool.query(query, values);
   return result.rows;
 };
 
@@ -78,4 +80,4 @@ const withSessionLock = async (sessionId, operation, afterCommit) => {
   }
 };
 
-module.exports = { findExpiredActiveSessions, readSessionState, withSessionLock };
+module.exports = { EXPIRY_SWEEP_SIZE, findExpiredActiveSessions, readSessionState, withSessionLock };

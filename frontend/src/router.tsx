@@ -1,13 +1,11 @@
 import { createBrowserRouter } from "react-router-dom";
 import { LandingPage } from "./pages/LandingPage";
-import { QueuePage } from "./pages/QueuePage";
-import { SessionEntryPage } from "./pages/SessionEntryPage";
-import { LiveStatusPage } from "./pages/LiveStatusPage";
 import { ExpiredPage } from "./pages/ExpiredPage";
 import { ErrorPage } from "./pages/ErrorPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
-import { LoginPage } from "./pages/LoginPage";
 import { ProtectedRoute, ShopDashboardRedirect } from "./components/auth/ProtectedRoute";
+
+const loadingPage = <p role="status" className="p-6 text-center text-sm">Loading page…</p>;
 
 export const router = createBrowserRouter([
   {
@@ -16,7 +14,8 @@ export const router = createBrowserRouter([
   },
   {
     path: "/login",
-    element: <LoginPage />,
+    hydrateFallbackElement: loadingPage,
+    lazy: async () => ({ Component: (await import("./pages/LoginPage")).LoginPage }),
   },
   {
     path: "/dashboard",
@@ -24,23 +23,26 @@ export const router = createBrowserRouter([
   },
   {
     path: "/dashboard/:shopSlug",
+    hydrateFallbackElement: loadingPage,
     element: (
       <ProtectedRoute />
     ),
     children: [
       {
         path: "",
-        element: <QueuePage />,
+        lazy: async () => ({ Component: (await import("./pages/QueuePage")).QueuePage }),
       },
     ],
   },
   {
     path: "/session/:sessionId",
-    element: <SessionEntryPage />,
+    hydrateFallbackElement: loadingPage,
+    lazy: async () => ({ Component: (await import("./pages/SessionEntryPage")).SessionEntryPage }),
   },
   {
     path: "/status/:jobId",
-    element: <LiveStatusPage />,
+    hydrateFallbackElement: loadingPage,
+    lazy: async () => ({ Component: (await import("./pages/LiveStatusPage")).LiveStatusPage }),
   },
   {
     path: "/expired",

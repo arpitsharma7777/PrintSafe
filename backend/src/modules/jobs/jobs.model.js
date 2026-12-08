@@ -82,7 +82,7 @@ const getActiveQueueJobs = async (shopId) => {
       AND sessions.status = 'ACTIVE'
       AND sessions.expires_at > NOW()
       ${shopFilter}
-    ORDER BY jobs.created_at ASC;
+    ORDER BY jobs.created_at ASC, jobs.id ASC;
   `;
 
   const result = await pool.query(query, values);
@@ -168,7 +168,7 @@ const getJobHistory = async ({
     FROM jobs
     INNER JOIN sessions ON jobs.session_id = sessions.id
     WHERE ${whereClause}
-    ORDER BY jobs.created_at DESC
+    ORDER BY jobs.created_at DESC, jobs.id DESC
     LIMIT $${paramIndex} OFFSET $${paramIndex + 1};
   `;
 
