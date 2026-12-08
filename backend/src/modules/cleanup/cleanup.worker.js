@@ -5,6 +5,10 @@ const logger = require("../../utils/logger");
 const { isDatabaseUnavailable } = require("../../config/databaseAvailability");
 
 let isRunning = false;
+let runningTick = null;
+let intervalHandle = null;
+let started = false;
+let stopped = false;
 let databaseUnavailable = false;
 
 const markDatabaseUnavailable = (outcome = {}) => {
@@ -51,26 +55,57 @@ async function runFileMaintenance() {
   purgeDatabaseUnavailable = unavailable;
 }
 
-/**
- * Starts the background session cleanup worker.
- * @param {number} intervalMs - Execution period in milliseconds. Defaults to 60,000 (1 minute).
- */
-const startCleanupWorker = (intervalMs = 60000) => {
-  logger.info({ intervalMs }, "Initialized background cleanup worker");
+const runTick = async () => {
+  if (isRunning || stopped) return;
 
-  setInterval(async () => {
-    if (isRunning) return;
-
-    isRunning = true;
+  isRunning = true;
+  runningTick = (async () => {
     try {
       await runExpirySweep();
       await runFileMaintenance();
+    } catch (error) {
+      logger.error(error, "Unhandled cleanup tick failure");
     } finally {
       isRunning = false;
+      runningTick = null;
     }
-  }, intervalMs);
+  })();
+  return runningTick;
+};
+
+const stop = () => {
+  stopped = true;
+  if (intervalHandle) {
+    clearInterval(intervalHandle);
+    intervalHandle = null;
+  }
+};
+
+const drain = async () => {
+  if (runningTick) await runningTick;
+};
+
+const controller = { stop, drain, runTick };
+
+/**
+ * Starts the background session cleanup worker. Repeated calls return the
+ * same controller and do not schedule another interval.
+ * @param {number} intervalMs - Execution period in milliseconds. Defaults to 60,000 (1 minute).
+ */
+const startCleanupWorker = (intervalMs = 60000) => {
+  if (started) return controller;
+
+  started = true;
+  stopped = false;
+  logger.info({ intervalMs }, "Initialized background cleanup worker");
+
+  intervalHandle = setInterval(runTick, intervalMs);
+  if (intervalHandle && typeof intervalHandle.unref === "function") intervalHandle.unref();
+  return controller;
 };
 
 module.exports = {
   startCleanupWorker,
+  stopCleanupWorker: stop,
+  drainCleanupWorker: drain,
 };

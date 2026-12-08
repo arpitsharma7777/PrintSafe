@@ -29,7 +29,7 @@ Baseline commit `ef7158211141f6ed62bbaf98bead5f64295c69f7` on `feature/beta-hard
 | PS-23 | Medium | Responsive layout, keyboard access, and progress feedback | [Dashboard layout](../frontend/src/pages/QueuePage.tsx#L202), [upload control](../frontend/src/components/shared/UploadDropzone.tsx#L113) | RESOLVED |
 | PS-24 | Medium | Frontend bundle size and overlapping code paths | [Router](../frontend/src/router.tsx#L1), [job model](../backend/src/modules/jobs/jobs.model.js#L189) | RESOLVED |
 | PS-25 | Medium | Integration and release coverage | [Backend tests](../backend/tests/), [frontend scripts](../frontend/package.json#L6) | Open |
-| PS-26 | High | Deployment, readiness, shutdown, and recovery | [Server entry point](../backend/src/server.js#L14), [Redis config](../backend/src/config/redis.js#L13) | Open |
+| PS-26 | High | Deployment, readiness, shutdown, and recovery | [Server entry point](../backend/src/server.js#L14), [Redis config](../backend/src/config/redis.js#L13), [lifecycle](../backend/src/serverLifecycle.js) | RESOLVED |
 | PS-27 | Low | Documentation and configuration drift | [README](../README.md), [previous baseline](../AUDIT_BASELINE.md), [frontend README](../frontend/README.md) | Open |
 
 ## Phase 01 acceptance

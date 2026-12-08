@@ -34,15 +34,19 @@ function startWorker(t, { runPurge = async () => {}, reconcile = async () => {} 
   t.mock.method(purge, "runPurgeBatch", runPurge);
   t.mock.method(reconciliation, "reconcileOrphanFiles", reconcile);
   let tick;
+  let intervalCalls = 0;
   t.mock.method(global, "setInterval", (callback, interval) => {
+    intervalCalls += 1;
     assert.equal(interval, 60_000);
     tick = callback;
   });
   delete require.cache[workerPath];
-  require(workerPath).startCleanupWorker();
+  const controller = require(workerPath).startCleanupWorker();
   return {
     logs,
     tick,
+    controller,
+    intervalCalls: () => intervalCalls,
     warningCount: () => logs.warn.filter(([, message]) => message === warning).length,
     recoveryCount: () => logs.info.filter(([message]) => message === recovery).length,
   };
@@ -207,4 +211,36 @@ test("file maintenance stays non-overlapping and cannot clear the session outage
   plan([["finished"]]);
   await worker.tick();
   assert.equal(worker.recoveryCount(), 1);
+});
+
+test("worker start is idempotent and stop prevents later ticks", async t => {
+  const worker = startWorker(t);
+  const repeated = require(workerPath).startCleanupWorker();
+  assert.equal(repeated, worker.controller);
+  assert.equal(worker.intervalCalls(), 1);
+
+  const attempts = [];
+  plan([["should-not-run"]], attempts);
+  worker.controller.stop();
+  await worker.tick();
+  assert.deepEqual(attempts, []);
+});
+
+test("stop leaves the active sweep intact and drain waits for it", async t => {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const worker = startWorker(t, { runPurge: async () => { await pending; } });
+  plan([["completed"]]);
+
+  const tick = worker.tick();
+  let drained = false;
+  const drain = worker.controller.drain().then(() => { drained = true; });
+  worker.controller.stop();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(drained, false);
+
+  release();
+  await tick;
+  await drain;
+  assert.equal(drained, true);
 });
