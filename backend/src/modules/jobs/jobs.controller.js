@@ -47,9 +47,10 @@ const printJobController = async (req, res, next) => {
       printerName,
       copies,
       pageRange,
+      operatorShopId: req.operator.shop_id,
     });
 
-    return sendSuccess(res, 200, "Job marked as printed successfully", { job });
+    return sendSuccess(res, 200, "Printer adapter accepted the requested copies", { job });
   } catch (error) {
     return next(error);
   }

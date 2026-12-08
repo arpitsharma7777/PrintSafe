@@ -134,7 +134,7 @@ export const LiveStatusPage: React.FC = () => {
     { label: "Uploaded", icon: FileText },
     { label: "Queued", icon: Clock },
     { label: "Printing", icon: Printer },
-    { label: "Completed", icon: CheckCircle2 },
+    { label: "Submitted", icon: CheckCircle2 },
   ];
 
   let activeIndex = 0;
@@ -193,7 +193,7 @@ export const LiveStatusPage: React.FC = () => {
           <CardHeader className="border-b bg-slate-50/50 dark:bg-slate-900/10 py-5">
             <div className="flex justify-between items-center">
               <h1 className="text-sm font-bold uppercase tracking-wider text-slate-400">
-                Status: <span className="text-blue-600 dark:text-blue-450">{job.status}</span>
+                Status: <span className="text-blue-600 dark:text-blue-450">{job.status === "PRINTED" ? "Submitted" : job.status}</span>
               </h1>
               <span className="text-[10px] text-slate-400 font-mono">
                 Last Sync: {new Date(job.updated_at).toLocaleTimeString()}
@@ -202,22 +202,25 @@ export const LiveStatusPage: React.FC = () => {
           </CardHeader>
 
           <CardContent className="p-6 py-8 space-y-8">
-            {showDeletedState ? (
-              /* Figma 9 — Job Completed (Both Sides) View */
+            {showDeletedState || job.status === "PRINTED" ? (
               <div className="py-6 text-center space-y-6">
                 <div className="mx-auto p-4 bg-emerald-100 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-450 rounded-full inline-flex shadow-inner">
                   <CheckCircle2 className="h-12 w-12" />
                 </div>
                 <div className="space-y-2 max-w-sm mx-auto">
-                  <h2 className="text-2xl font-black text-slate-800 dark:text-slate-200">Printing Completed!</h2>
+                  <h2 className="text-2xl font-black text-slate-800 dark:text-slate-200">
+                    {showDeletedState ? "Document removed from queue" : "Submitted to printer"}
+                  </h2>
                   <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Printing completed. The document is no longer available in PrintSafe, and file removal may still be pending.
+                    {showDeletedState
+                      ? "The document is no longer available in PrintSafe. File removal may still be pending."
+                      : "The printer system accepted the submission. Check the printer for physical output. File removal may still be pending."}
                   </p>
                 </div>
                 <div className="pt-2">
                   <Link to="/">
                     <Button className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2.5 rounded-xl shadow">
-                      Session Closed
+                      Done
                     </Button>
                   </Link>
                 </div>

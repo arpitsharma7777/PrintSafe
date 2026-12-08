@@ -138,9 +138,7 @@ const getJobHistory = async ({
   }
 
   const whereClause = conditions.join(" AND ");
-  const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
-  const safePage = Math.max(Number(page) || 1, 1);
-  const offset = (safePage - 1) * safeLimit;
+  const offset = (page - 1) * limit;
 
   const countQuery = `
     SELECT COUNT(*)::int AS total
@@ -171,36 +169,20 @@ const getJobHistory = async ({
     INNER JOIN sessions ON jobs.session_id = sessions.id
     WHERE ${whereClause}
     ORDER BY jobs.created_at DESC
-    LIMIT ${safeLimit} OFFSET ${offset};
+    LIMIT $${paramIndex} OFFSET $${paramIndex + 1};
   `;
 
-  const dataResult = await pool.query(dataQuery, values);
+  const dataResult = await pool.query(dataQuery, [...values, limit, offset]);
 
   return {
     jobs: dataResult.rows,
     pagination: {
-      page: safePage,
-      limit: safeLimit,
+      page,
+      limit,
       total,
-      totalPages: Math.max(Math.ceil(total / safeLimit), 1),
+      totalPages: Math.max(Math.ceil(total / limit), 1),
     },
   };
-};
-
-const markJobPrinted = async (jobId) => {
-  const query = `
-    UPDATE jobs
-    SET
-      status = 'PRINTED',
-      printed_at = NOW(),
-      updated_at = NOW()
-    WHERE id = $1
-      AND status IN ('PENDING', 'PRINTING')
-    RETURNING ${JOB_COLUMNS};
-  `;
-
-  const result = await pool.query(query, [jobId]);
-  return result.rows[0];
 };
 
 const markJobDeleted = async (jobId, db) => {
@@ -224,6 +206,5 @@ module.exports = {
   getActiveQueueJobs,
   getJobsBySessionId,
   getJobHistory,
-  markJobPrinted,
   markJobDeleted,
 };

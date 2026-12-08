@@ -23,11 +23,11 @@ const {
   settleFailedPrint,
 } = require("./jobs.repository");
 const {
-  getAvailablePrinters,
-  acquirePrinterLock,
-  releasePrinterLock,
+  getShopPrinters,
   printPdf,
 } = require("../printer/printer.service");
+const { assertRetryable, reserveAttempt, beginCopy, acceptCopy, finishAttempt, preserveForReview } =
+  require("./printAttempts.repository");
 const { parsePageRange, resolvePageNumbers } = require("./pdfUtils");
 const { inspectPdf } = require("./pdfProcessing");
 const { getJobFilePath, ensureSessionDirectory } = require("./fileStorage");
@@ -93,8 +93,8 @@ const fileExists = async (filePath) => {
   }
 };
 
-const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
-  if (!printerName) {
+const printJob = async (jobId, { printerName, copies, pageRange, operatorShopId } = {}) => {
+  if (typeof printerName !== "string" || !printerName.trim() || printerName.length > 255 || printerName.includes("\0")) {
     throw new AppError("Printer selection is required", 400);
   }
 
@@ -108,13 +108,14 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
     throw new AppError("Job not found", 404);
   }
 
-  await getEligibleSession(existingJob.session_id);
+  const eligible = await getEligibleSession(existingJob.session_id);
+  if (eligible.shop_id !== operatorShopId) throw new AppError("Access denied for this job", 403);
 
   if (!["PENDING", "FAILED"].includes(existingJob.status)) {
     throw new AppError("Only pending or failed jobs can be printed", 409);
   }
 
-  const availablePrinters = await getAvailablePrinters();
+  const availablePrinters = await getShopPrinters(operatorShopId);
   if (!availablePrinters.some((printer) => printer.name === printerName)) {
     throw new AppError("Selected printer is not available or unknown", 400);
   }
@@ -151,12 +152,16 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
   let tempExtractPath;
   let printingJob;
   let submissionPossible = false;
-  acquirePrinterLock(printerName);
+  const attemptId = randomUUID();
   try {
     printingJob = await withSessionLock(existingJob.session_id, async (client, session) => {
       assertSessionEligible(session);
+      if (session.shop_id !== operatorShopId) throw new AppError("Access denied for this job", 403);
+      const current = await findJobById(jobId, client);
+      if (current?.status === "FAILED") await assertRetryable(jobId, client);
       const claimed = await markJobPrinting(jobId, existingJob.session_id, client);
       if (!claimed) await getEligibleSession(existingJob.session_id, client);
+      if (claimed) await reserveAttempt(client, { id: attemptId, jobId, printerName, copies, pageRange });
       return claimed;
     });
     if (!printingJob) throw new AppError("Job could not be spooled", 409);
@@ -175,7 +180,8 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
     }
 
     const submissionPath = selection.kind === "all" ? filePath : tempExtractPath;
-    for (let i = 0; i < copies; i += 1) {
+    for (let copy = 1; copy <= copies; copy += 1) {
+      await beginCopy(attemptId, copy);
       submissionPossible = true;
       try {
         await printPdf(submissionPath, printerName);
@@ -183,14 +189,16 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
         // The adapter delegates to execFile. Its first child failing to spawn means it could not submit.
         const launchFailed = error?.code === "ENOENT" && typeof error.path === "string" &&
           error.syscall === "spawn " + error.path && Array.isArray(error.spawnargs);
-        if (i === 0 && launchFailed) submissionPossible = false;
+        if (copy === 1 && launchFailed) submissionPossible = false;
         throw error;
       }
+      await acceptCopy(attemptId, copy);
     }
 
     const { job: printedJob, artifact } = await withSessionLock(existingJob.session_id, async client => {
       const job = await markPendingJobPrinted(jobId, client);
       if (!job) throw new AppError("Failed to update job status to PRINTED in database", 500);
+      await finishAttempt(client, attemptId, true);
       return { job, artifact: await enqueueSource(client, job) };
     }, ({ job }) => emitJobPrinted(job));
 
@@ -214,6 +222,8 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
       const { settled, artifact } = await withSessionLock(existingJob.session_id, async (client, session) => {
         const settled = await settleFailedPrint(jobId, existingJob.session_id, error.message || "Failed to print document.",
           session?.status === "ACTIVE" && !session.deadline_passed, client);
+        if (!settled) throw new AppError("Could not settle the owned job.", 500);
+        await finishAttempt(client, attemptId, false);
         return { settled, artifact: settled?.status === "DELETED" ? await enqueueSource(client, settled) : null };
       });
       if (artifact) {
@@ -221,6 +231,12 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
         emitJobDeleted(settled);
       } else if (settled) {
         emitJobFailed(settled);
+      }
+    } else if (printingJob) {
+      try {
+        await preserveForReview(attemptId);
+      } catch {
+        logger.warn({ attemptId }, "Could not close print attempt ownership. Existing evidence is retained.");
       }
     }
 
@@ -237,7 +253,6 @@ const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
 
     throw error;
   } finally {
-    releasePrinterLock(printerName);
     if (tempExtractPath) {
       const sessionId = existingJob.session_id;
       await handoffArtifact({ kind: "EXTRACT", key: "sessions/" + sessionId + "/" + path.basename(tempExtractPath),

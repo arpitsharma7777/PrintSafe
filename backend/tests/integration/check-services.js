@@ -3,11 +3,13 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { Client } = require("pg");
 const { createClient } = require("redis");
+const { adoptLegacyBaseline, guardLegacyBackfill } = require("../../db/migrate");
 
 const migrations = path.resolve(__dirname, "../../db/migrations");
 
 const purgeMigration = "006_document_purges.sql";
 const revocationMigration = "007_operator_session_revocations.sql";
+const printAttemptMigration = "008_print_attempts.sql";
 
 async function verifyPurgeStates(client) {
   const key = "printsafe-upload-00000000-0000-0000-0000-000000000006.pdf";
@@ -69,11 +71,23 @@ async function verifyPurgeUpgrade(client, filenames) {
   await client.query("BEGIN");
   try {
     await client.query("CREATE SCHEMA printsafe_purge_upgrade");
-    await client.query("SET LOCAL search_path TO printsafe_purge_upgrade, public");
+    await client.query("SET LOCAL search_path TO printsafe_purge_upgrade");
     assert.equal((await client.query("SELECT current_schema() AS name")).rows[0].name, "printsafe_purge_upgrade");
     const purgeIndex = filenames.indexOf(purgeMigration);
     assert.ok(purgeIndex >= 0);
     for (const filename of filenames.slice(0, purgeIndex)) {
+      if (filename.startsWith("003_")) {
+        await client.query("INSERT INTO shops (name, slug) VALUES ('Verified legacy fixture', 'abc-digital-prints')");
+        const { rows: [legacy] } = await client.query(
+          "INSERT INTO sessions (expires_at) VALUES (NOW() + interval '15 minutes') RETURNING id");
+        await assert.rejects(guardLegacyBackfill(client), /verified legacy shop mapping/);
+        await guardLegacyBackfill(client, "abc-digital-prints");
+        await client.query(await fs.readFile(path.join(migrations, filename), "utf8"));
+        const owner = await client.query(
+          "SELECT shops.slug FROM sessions JOIN shops ON shops.id = sessions.shop_id WHERE sessions.id = $1", [legacy.id]);
+        assert.equal(owner.rows[0].slug, "abc-digital-prints");
+        continue;
+      }
       await client.query(await fs.readFile(path.join(migrations, filename), "utf8"));
     }
     const shop = (await client.query("INSERT INTO shops (name, slug) VALUES ('Upgrade fixture', 'purge-upgrade') RETURNING id")).rows[0];
@@ -94,11 +108,24 @@ async function verifyPurgeUpgrade(client, filenames) {
     await client.query(await fs.readFile(path.join(migrations, revocationMigration), "utf8"));
     assert.deepEqual((await client.query("SELECT id, shop_id, is_active FROM operators WHERE id = $1", [operator.id])).rows, [operator]);
     await verifyRevocationSchema(client);
+    assert.ok(filenames.includes(printAttemptMigration));
+    await client.query(await fs.readFile(path.join(migrations, printAttemptMigration), "utf8"));
+    assert.deepEqual((await client.query("SELECT * FROM jobs WHERE id = $1", [job.id])).rows, [job]);
+    assert.equal((await client.query("SELECT count(*)::int AS total FROM print_attempts")).rows[0].total, 0);
+    await verifyPrintAttemptSchema(client);
   } finally {
     await client.query("ROLLBACK");
   }
   process.stdout.write("PostgreSQL: disposable 001 through 005 upgrade preserved synthetic records; both schemas accepted 17 valid row transitions and rejected 20 invalid combinations.\n");
   process.stdout.write("PostgreSQL: disposable 006 to 007 upgrade preserved the synthetic operator and verified revocation schema.\n");
+  process.stdout.write("PostgreSQL: disposable 007 to 008 upgrade preserved jobs and verified print attempt constraints.\n");
+}
+
+async function verifyPrintAttemptSchema(client) {
+  const { rows: [record] } = await client.query(
+    "SELECT to_regclass(current_schema() || '.print_attempts_one_printer_owner_idx') IS NOT NULL AS printer_lock, " +
+    "to_regclass(current_schema() || '.print_attempts_one_unresolved_job_idx') IS NOT NULL AS unresolved_job");
+  assert.deepEqual(record, { printer_lock: true, unresolved_job: true });
 }
 
 async function verifyRevocationSchema(client) {
@@ -106,6 +133,26 @@ async function verifyRevocationSchema(client) {
     "SELECT to_regclass(current_schema() || '.operator_session_revocations_expiry_idx') IS NOT NULL AS indexed, " +
     "(SELECT count(*)::int FROM operator_session_revocations) AS records");
   assert.deepEqual(record, { indexed: true, records: 0 });
+}
+
+async function verifyLegacyAdoption(client) {
+  await client.query("BEGIN");
+  try {
+    await client.query("CREATE TABLE public.sessions (id UUID PRIMARY KEY)");
+    await assert.rejects(adoptLegacyBaseline(client), /do not match migration 001/);
+  } finally {
+    await client.query("ROLLBACK");
+  }
+  await client.query("BEGIN");
+  try {
+    const filename = "001_create_sessions_and_jobs.sql";
+    await client.query(await fs.readFile(path.join(migrations, filename), "utf8"));
+    await client.query("CREATE TABLE schema_migrations (filename TEXT PRIMARY KEY)");
+    assert.equal(await adoptLegacyBaseline(client), true);
+    assert.deepEqual((await client.query("SELECT filename FROM schema_migrations")).rows, [{ filename }]);
+  } finally {
+    await client.query("ROLLBACK");
+  }
 }
 
 async function checkPostgres(stage) {
@@ -127,6 +174,7 @@ async function checkPostgres(stage) {
     assert.ok(identity.database === database && identity.role === "printsafe_test");
     if (stage === "preflight") {
       assert.ok(identity.fresh, "Expected a fresh PostgreSQL database");
+      await verifyLegacyAdoption(client);
       return;
     }
     const expected = (await fs.readdir(migrations)).filter(name => name.endsWith(".sql")).sort();
@@ -139,6 +187,7 @@ async function checkPostgres(stage) {
       "to_regclass('public.jobs_storage_key_idx') IS NOT NULL AS storage");
     assert.deepEqual(purge, { records: true, due: true, leases: true, storage: true });
     await verifyRevocationSchema(client);
+    await verifyPrintAttemptSchema(client);
     await client.query("BEGIN");
     try { await verifyPurgeStates(client); }
     finally { await client.query("ROLLBACK"); }

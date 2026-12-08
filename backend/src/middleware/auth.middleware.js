@@ -102,9 +102,7 @@ const requireJobShopAccess = async (req, res, next) => {
     }
 
     const { jobId } = req.params;
-    if (!jobId) {
-      return next();
-    }
+    if (typeof jobId !== "string" || !isValidUuid(jobId)) throw new AppError("Invalid job ID format", 400);
 
     const jobResult = await pool.query(
       `SELECT jobs.id, sessions.shop_id

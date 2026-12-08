@@ -16,6 +16,7 @@ const uploads = path.join(fixtureRoot, "uploads");
 const staging = path.join(uploads, ".staging");
 const fixtureSource = (file) => require(path.join(fixtureRoot, "src", file));
 const fakePrinterName = "PrintSafe test printer";
+const fixtureShopId = "84a119fd-74b0-4ce8-b4d5-c9b2a70e27e7";
 
 async function verifyTarget() {
   await identifyTempDirectory(directory);
@@ -50,6 +51,7 @@ async function startFixture() {
   // The complete lifecycle matrix uses one loopback client in one rate-limit window.
   process.env.JOB_RATE_LIMIT_MAX = "80";
   process.env.SESSION_RATE_LIMIT_MAX = "80";
+  process.env.SHOP_PRINTER_ALLOWLIST = JSON.stringify({ [fixtureShopId]: [fakePrinterName] });
   fixtureDiagnostic("application-module-loading-started");
   const fake = loadFakePrinter();
   const driver = require("pdf-to-printer");
@@ -197,10 +199,10 @@ async function startFixture() {
   assert.ok(redis.isRedisActive());
   fixtureDiagnostic("redis-connection-completed");
   const printerService = fixtureSource("modules/printer/printer.service.js");
-  const getAvailablePrinters = printerService.getAvailablePrinters;
-  printerService.getAvailablePrinters = async () => {
+  const getShopPrinters = printerService.getShopPrinters;
+  printerService.getShopPrinters = async shopId => {
     if (inventoryGate) await inventoryGate.enter();
-    return getAvailablePrinters();
+    return getShopPrinters(shopId);
   };
   const jobSocket = fixtureSource("socket/jobSocket.js");
   for (const event of ["emitJobPrinting", "emitJobPrinted", "emitJobFailed", "emitJobDeleted"]) {
@@ -360,11 +362,13 @@ async function verifyLifecycle(base, db, pdf) {
   // Use the same isolated Redis connection as the fixture for the stale-cache check.
   const redis = require("redis").createClient({ url: process.env.REDIS_URL, socket: { reconnectStrategy: false } });
   await redis.connect();
-  const { rows: [shop] } = await db.query("INSERT INTO shops (name, slug) VALUES ('Lifecycle fixture','lifecycle') RETURNING id");
+  const { rows: [shop] } = await db.query(
+    "INSERT INTO shops (id, name, slug) VALUES ($1, 'Lifecycle fixture','lifecycle') RETURNING id", [fixtureShopId]);
   const { rows: [operator] } = await db.query(`
     INSERT INTO operators (shop_id,email,password_hash) VALUES ($1,'lifecycle@printsafe.test','unused-fixture') RETURNING id`, [shop.id]);
   const { signOperatorToken } = require("../../src/config/auth");
   const headers = { Authorization: "Bearer " + signOperatorToken(operator.id) };
+  let unresolvedAttempt;
 
   async function request(endpoint, expected, options = {}) {
     const response = await fetch(base + endpoint, { ...options, signal: AbortSignal.timeout(7000) });
@@ -456,6 +460,17 @@ async function verifyLifecycle(base, db, pdf) {
       const foreignSession = await createSession(other.id);
       const ownJob = (await upload(customerSession, 201)).data.job;
       const foreignJob = (await upload(foreignSession, 201)).data.job;
+      const { rows: [foreignOperator] } = await db.query(
+        "INSERT INTO operators (shop_id,email,password_hash) VALUES ($1,'other-lifecycle@printsafe.test','unused-fixture') RETURNING id",
+        [other.id]);
+      const otherHeaders = { Authorization: "Bearer " + signOperatorToken(foreignOperator.id) };
+      assert.deepEqual((await request("/api/printers", 200, { headers: otherHeaders })).data.printers, []);
+      assert.equal((await request("/api/printers", 200, { headers })).data.printers[0].name, fakePrinterName);
+      await request(`/api/jobs/${foreignJob.id}/print`, 400, {
+        method: "PATCH", headers: { ...otherHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ printerName: fakePrinterName, copies: 1, pageRange: "all" }),
+      });
+      assert.equal((await jobRows(foreignSession))[0].status, "PENDING");
       for (const [endpoint, payload] of [["profile", { name: "Updated fixture" }],
         ["settings", { preferredPrinter: fakePrinterName }]]) {
         await request(`/api/shops/lifecycle/${endpoint}`, 200, json("PATCH", payload));
@@ -1089,6 +1104,38 @@ async function verifyLifecycle(base, db, pdf) {
       assert.deepEqual(events.filter(event => event.jobId === job.id).map(event => event.event), ["emitJobPrinting"]);
     }
 
+    const attemptHistory = async job => (await request(`/api/jobs/${job.id}/print-attempts`, 200, { headers })).data.attempts;
+
+    await check("durable-printer-owner-and-proof-of-zero-retry", async () => {
+      const owner = await printable();
+      const contender = await printable();
+      const calls = await control("calls");
+      await control("print-pause");
+      const printing = print(owner.job.id, 200);
+      printing.catch(() => {});
+      try {
+        await until(() => control("print-entered"));
+        const [attempt] = await attemptHistory(owner.job);
+        assert.equal(attempt.state, "DISPATCHING");
+        assert.equal(attempt.in_flight_copy, 1);
+        assert.equal(attempt.released_at, null);
+        await db.query("UPDATE print_attempts SET started_at = NOW() - INTERVAL '1 day' WHERE id = $1", [attempt.id]);
+        await print(contender.job.id, 409);
+        await deleteOnQueue(owner.job, 409);
+        assert.equal(await control("calls"), calls);
+        assert.equal((await jobRows(contender.sessionId))[0].status, "PENDING");
+        assert.deepEqual(await attemptHistory(contender.job), []);
+      } finally { await control("print-release"); }
+      await printing;
+      const [accepted] = await attemptHistory(owner.job);
+      assert.equal(accepted.state, "ACCEPTED");
+      assert.equal(accepted.accepted_copies, 1);
+      assert.ok(accepted.released_at);
+      await db.query("UPDATE jobs SET status = 'FAILED' WHERE id = $1", [contender.job.id]);
+      await print(contender.job.id, 409);
+      assert.equal(await control("calls"), calls + 1);
+    });
+
     await check("print-settlement-failure-preserves-accepted-submission", async () => {
       for (const fault of ["purge-fail-enqueue", "fail-settlement?fault=write", "fail-settlement?fault=before-commit"]) {
         const current = await printable();
@@ -1110,6 +1157,12 @@ async function verifyLifecycle(base, db, pdf) {
         await print(current.job.id, 500, { copies: 3, pageRange: "2" });
         assert.equal((await evidence()).submissions.length - before.submissions.length, copy);
         await assertProtected(current, accepted + copy - 1, before);
+        const [attempt] = await attemptHistory(current.job);
+        assert.equal(attempt.state, "REVIEW");
+        assert.equal(attempt.accepted_copies, copy - 1);
+        assert.equal(attempt.in_flight_copy, copy);
+        assert.ok(attempt.released_at);
+        unresolvedAttempt = { attemptId: attempt.id, jobId: current.job.id };
         const names = await files(current.sessionId);
         assert.equal(names.length, 2);
         const extract = names.find(name => name.startsWith("extract-"));
@@ -1306,6 +1359,10 @@ async function verifyLifecycle(base, db, pdf) {
         pendingPath: sourcePath(before.sessionId, before.job), unstarted: unstarted.job.storage_key,
         unstartedPath: sourcePath(unstarted.sessionId, unstarted.job),
         at: Math.max(Number(claimed.lease_expires_at), Number(pending.next_attempt_at), Number(unstartedRow.lease_expires_at)) };
+      const contender = await printable();
+      // Model an ownership row left by a process that exited without recording the release.
+      await db.query("UPDATE print_attempts SET released_at = NULL WHERE id = $1", [unresolvedAttempt.attemptId]);
+      Object.assign(restartCases, { unresolvedAttempt, contenderId: contender.job.id, headers });
     });
     return restartCases;
   } finally {
@@ -1370,8 +1427,27 @@ async function main() {
         assert.deepEqual(completed, { state: "COMPLETE", attempt_count: 1 });
         await assert.rejects(fs.access(claimed.unstartedPath), { code: "ENOENT" });
       });
+      await check("restart-preserves-unresolved-print-owner", async () => {
+        const { unresolvedAttempt, contenderId, headers } = claimed;
+        const response = await fetch(restarted + `/api/jobs/${unresolvedAttempt.jobId}/print-attempts`, { headers });
+        assert.equal(response.status, 200);
+        const [evidence] = (await response.json()).data.attempts;
+        assert.equal(evidence.id, unresolvedAttempt.attemptId);
+        assert.equal(evidence.released_at, null);
+        for (const id of [unresolvedAttempt.jobId, contenderId]) {
+          const denied = await fetch(restarted + `/api/jobs/${id}/print`, {
+            method: "PATCH", headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({ printerName: fakePrinterName, copies: 1, pageRange: "all" }),
+            signal: AbortSignal.timeout(7000),
+          });
+          assert.equal(denied.status, 409);
+          await denied.body.cancel();
+        }
+        const count = await fetch(restarted + "/__lifecycle/calls", { signal: AbortSignal.timeout(7000) });
+        assert.equal((await count.json()).value, 0);
+      });
     } finally { await stopHttp(); }
-    console.log("Upload lifecycle and durable purge: 29 groups passed, including tenant boundaries and final-attempt restart recovery.");
+    console.log("Upload lifecycle and durable purge: 31 groups passed, including tenant boundaries, print-attempt ownership and restart recovery.");
   } finally { await db.end(); }
 }
 

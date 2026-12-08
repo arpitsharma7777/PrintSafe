@@ -1,15 +1,11 @@
 const ptp = require("pdf-to-printer");
-const AppError = require("../../utils/AppError");
 const logger = require("../../utils/logger");
+const { printerKey, shopPrinterKeys } = require("../../config/shopPrinterPolicy");
 
 // In-memory cache variables
 let cachedPrinters = null;
 let cacheTimestamp = 0;
 const CACHE_TTL_MS = 30000; // 30 seconds caching
-
-// In-memory locks map: printerName -> { acquiredAt: timestamp }
-const activeLocks = new Map();
-const LOCK_TTL_MS = 300000; // 5 minutes stale lock timeout
 
 /**
  * Retrieves list of available Windows printers.
@@ -44,41 +40,6 @@ const getAvailablePrinters = async () => {
 };
 
 /**
- * Acquires a printer concurrency lock to prevent overlapping print jobs.
- * Clears stale locks older than LOCK_TTL_MS (5 minutes) automatically.
- * @param {string} printerName 
- */
-const acquirePrinterLock = (printerName) => {
-  const now = Date.now();
-  const lock = activeLocks.get(printerName);
-
-  if (lock) {
-    const ageMs = now - lock.acquiredAt;
-    if (ageMs > LOCK_TTL_MS) {
-      logger.warn({ printerName, ageMs }, "Detected stale printer lock. Automatically releasing.");
-      activeLocks.delete(printerName);
-    } else {
-      logger.warn({ printerName, ageMs }, "Print execution rejected: Printer is busy");
-      throw new AppError("Printer is busy", 409);
-    }
-  }
-
-  logger.info({ printerName }, "Acquired print lock");
-  activeLocks.set(printerName, { acquiredAt: now });
-};
-
-/**
- * Releases a printer concurrency lock.
- * @param {string} printerName 
- */
-const releasePrinterLock = (printerName) => {
-  if (activeLocks.has(printerName)) {
-    logger.info({ printerName }, "Released print lock");
-    activeLocks.delete(printerName);
-  }
-};
-
-/**
  * Prints a PDF file to a target printer.
  * @param {string} filePath 
  * @param {string} printerName 
@@ -92,9 +53,14 @@ const printPdf = async (filePath, printerName) => {
   });
 };
 
+async function getShopPrinters(shopId) {
+  const allowed = shopPrinterKeys(shopId);
+  if (!allowed?.size) return [];
+  return (await getAvailablePrinters()).filter(printer => allowed.has(printerKey(printer.name)));
+}
+
 module.exports = {
   getAvailablePrinters,
-  acquirePrinterLock,
-  releasePrinterLock,
+  getShopPrinters,
   printPdf
 };

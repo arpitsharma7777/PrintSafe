@@ -99,6 +99,20 @@ Send all three fields, for example `{"printerName":"Office printer","copies":1,"
 
 `copies` must be a JSON integer from 1 through 20. Missing settings, empty selections, malformed or reversed ranges, and pages beyond the actual PDF page count return HTTP 400. Direct API callers must send both options explicitly and use a number for copies.
 
+Set `SHOP_PRINTER_ALLOWLIST` to a JSON object keyed by shop UUID. Each value is an array of approved Windows printer names. All backend instances sharing a spooler must use the same assignments and printer names. Shops without assignments see an empty inventory and cannot submit jobs. A shop's preferred printer setting does not grant access.
+
+### Print attempt evidence
+
+Apply migration `008_print_attempts.sql` before starting this backend. Each print claim reserves its printer in PostgreSQL and records the next copy before calling the adapter. The attempt counts acknowledgements and keeps any in-flight copy explicit. The existing API status `PRINTED` means every copy was accepted by the printer adapter and settlement committed. Check the printer for physical output.
+
+Authorized operators can inspect the last 50 records at `GET /api/jobs/:jobId/print-attempts`. A failed job is eligible for an operator-initiated retry only after a recorded `NOT_SUBMITTED` outcome. Failed legacy jobs without evidence and unresolved `PRINTING` jobs require review. A `REVIEW` attempt preserves the acknowledged count and any in-flight copy. An abandoned owner with no release timestamp continues to reserve the printer after restart.
+
+Before clearing abandoned ownership, an authorized administrator must quiesce all PrintSafe writers for that spooler, confirm the exact attempt owner has stopped, and reconcile spooler evidence. Release only that attempt's printer reservation while preserving its job and evidence. Keep unresolved jobs protected from reprints and deletion. A controlled rollback must keep migration 008 and keep older print writers disabled while unresolved work or abandoned ownership exists.
+
+### Legacy database adoption
+
+The migration runner serializes writers and checks that pre-ledger sessions and jobs match migration 001 before recording it. Migration 003 can map populated legacy sessions only to the existing `abc-digital-prints` shop. Verify that this is the correct owner of all legacy sessions before setting `PRINTSAFE_APPROVE_LEGACY_SHOP_BACKFILL=abc-digital-prints` for that migration command. Seek an ownership-preserving import plan for mixed or unknown legacy data.
+
 ## Document removal
 
 Apply additive migration `006_document_purges.sql` before starting this backend version. Printing, logical deletion, and session closure do not confirm physical removal. The cleanup worker records `REMOVED` when unlink succeeds and `ALREADY_ABSENT` when it verifies the managed path has no file. An ordinary unlink does not perform forensic secure erasure.

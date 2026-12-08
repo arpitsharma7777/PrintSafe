@@ -3,6 +3,7 @@ const { handlePdfUpload, discardStagedUpload } = require("../../middleware/uploa
 const { sendSuccess } = require("../../utils/apiResponse");
 const AppError = require("../../utils/AppError");
 const { isValidUuid } = require("../../utils/validators");
+const jobHistoryFilters = require("../../utils/jobHistoryFilters");
 const {
   getActiveQueueJobs,
   getJobsBySessionId,
@@ -15,6 +16,7 @@ const {
   getJobPreviewController,
 } = require("./jobs.controller");
 const { createPrintJob } = require("./jobs.service");
+const { listPrintAttempts } = require("./printAttempts.repository");
 const publicJob = require("./publicJob");
 const { jobRateLimiter, publicReadRateLimiter } = require("../../middleware/rateLimit.middleware");
 const {
@@ -28,16 +30,9 @@ const router = express.Router();
 router.get("/history", requireAuth, requireShopHistoryAccess, async (req, res, next) => {
   try {
     const shopId = req.operator.shop_id;
-    const { status, from, to, search, page, limit } = req.query;
-
     const result = await getJobHistory({
       shopId,
-      status: status || undefined,
-      from: from || undefined,
-      to: to || undefined,
-      search: search || undefined,
-      page: page || 1,
-      limit: limit || 20,
+      ...jobHistoryFilters(req.query),
     });
 
     return sendSuccess(res, 200, "Job history fetched successfully", result);
@@ -88,6 +83,10 @@ router.get("/", async (req, res, next) => {
 router.get("/:jobId", publicReadRateLimiter, getJobByIdController);
 
 router.get("/:jobId/preview", requireAuth, requireJobShopAccess, getJobPreviewController);
+router.get("/:jobId/print-attempts", requireAuth, requireJobShopAccess, async (req, res) => {
+  const attempts = await listPrintAttempts(req.params.jobId, req.operator.shop_id);
+  return sendSuccess(res, 200, "Print attempt evidence fetched", { attempts });
+});
 
 router.post("/", jobRateLimiter, handlePdfUpload, async (req, res, next) => {
   const uploadedFile = req.file;

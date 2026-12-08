@@ -106,7 +106,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ shopId }) => {
                   <TableHead className="font-bold text-xs uppercase">Status</TableHead>
                   <TableHead className="font-bold text-xs uppercase">Pages</TableHead>
                   <TableHead className="font-bold text-xs uppercase">Created</TableHead>
-                  <TableHead className="font-bold text-xs uppercase">Printed</TableHead>
+                  <TableHead className="font-bold text-xs uppercase">Submitted</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

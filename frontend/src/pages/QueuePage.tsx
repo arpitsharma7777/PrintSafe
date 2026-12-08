@@ -457,7 +457,7 @@ export const QueuePage: React.FC = () => {
                 <div className="flex items-center justify-between text-[10px] text-slate-400 border-t pt-4 font-bold select-none px-2">
                   <span className="text-emerald-600">✓ Queued</span>
                   <span className="text-blue-650 animate-pulse">● Printing</span>
-                  <span>○ Completed</span>
+                  <span>○ Submitted</span>
                 </div>
               </div>
             ) : (
@@ -467,10 +467,10 @@ export const QueuePage: React.FC = () => {
                 </div>
                 <div className="space-y-2 max-w-sm mx-auto">
                   <h2 className="text-2xl font-black text-slate-800 dark:text-slate-200">
-                    Printing Completed!
+                    Submitted to printer
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Printing completed and the document is no longer available in PrintSafe. File removal may still be pending.
+                    The printer system accepted the submission. Check the printer for physical output. File removal may still be pending.
                   </p>
                 </div>
                 <div className="pt-2">
@@ -481,7 +481,7 @@ export const QueuePage: React.FC = () => {
                     }}
                     className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2.5 rounded-xl shadow-sm"
                   >
-                    Session Closed
+                    Close
                   </Button>
                 </div>
               </div>
