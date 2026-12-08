@@ -137,3 +137,12 @@ Use the snapshots `printsafe-batch3-print-before-wdHL6w`, `printsafe-batch3-boun
 - The development ledger still records migrations 001–009, and `document_purges`, `operator_session_revocations`, and `print_attempts` all exist. No 42P01 error is present in the current stack.
 - The stray 5174 server was stopped and the dev and preview servers are now pinned to port 5173 with `strictPort`. The dev server was restarted on 5173. The login preflight returned 204 with `Access-Control-Allow-Origin: http://localhost:5173`, and the Socket.IO polling handshake returned 200 with the same allow-origin. Origin 5174 was denied, and port 5174 is closed.
 - No application code, API, authentication, database, or security behavior changed. The correction is a Vite server port pin plus documentation.
+
+### PDF.js WASM preview assets
+
+- Previewing JBIG2-compressed pages logged `Ensure that the wasmUrl API parameter is provided` and `JBig2 failed to initialize`. PDF.js 6.3.289 loads the JBIG2, JPEG 2000, and QCMS decoders from `pdfjs-dist/wasm`, so the assets must be served at a known URL.
+- Added `vite-plugin-static-copy@4.1.1` and configured `src` as `pdfjs-dist/wasm`, `dest` as `wasm`, and `rename: { stripBase: true }`. Without `stripBase`, the plugin preserved `node_modules/pdfjs-dist/wasm` under the output directory and the `/wasm/*` requests fell through to the SPA HTML fallback.
+- `PdfPreviewDialog` now passes `{ wasmUrl: '/wasm/' }` to the `Document` options.
+- Build verification: `frontend/dist/wasm` contains `jbig2.wasm`, `openjpeg.wasm`, `qcms_bg.wasm`, and the fallback scripts, and no stray `dist/node_modules` remains. Dev verification: `GET /wasm/jbig2.wasm` returned 200 `application/wasm` at 104,852 bytes, `openjpeg.wasm` returned 200 `application/wasm` at 252,032 bytes, and `jbig2_nowasm_fallback.js` returned 200 `text/javascript`.
+- Frontend lint, typecheck, and build exit 0. Browser confirmation of the preview remains with the owner.
+- Unresolved local print state: job `32548cbf-e6ba-426c-bc35-1a52929283f4` remains `PRINTING`; attempt `0a750fb8-17c1-4a06-84e8-08f241ddce7d` is `DISPATCHING` with `accepted_copies=0`, `in_flight_copy=1`, and `released_at=null` after the browser aborted the print request. Five stale spooler jobs remain on `OneNote (Desktop) - Protected` from session `b9b4f045-1109-400c-a043-efd27ef2b5c9`. Both are intentionally left protected pending owner direction; no print was released or cancelled.
