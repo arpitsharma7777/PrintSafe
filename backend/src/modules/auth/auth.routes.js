@@ -1,6 +1,9 @@
 const express = require("express");
 const { login, getMe } = require("./auth.service");
-const { requireAuth } = require("../../middleware/auth.middleware");
+const { getBearerToken, requireAuth } = require("../../middleware/auth.middleware");
+const { revokeOperatorSessions } = require("./operatorSessions");
+const { isDatabaseUnavailable } = require("../../config/databaseAvailability");
+const { disconnectRevokedSession } = require("../../socket/socket");
 const { sendSuccess } = require("../../utils/apiResponse");
 const env = require("../../config/env");
 const { getAuthConfig } = require("../../config/auth");
@@ -39,9 +42,17 @@ router.post("/login", loginRateLimiter, async (req, res, next) => {
   }
 });
 
-router.post("/logout", (req, res) => {
-  res.clearCookie("printsafe_token");
-  return sendSuccess(res, 200, "Logout successful", null);
+router.post("/logout", async (req, res, next) => {
+  try {
+    const revoked = await revokeOperatorSessions([getBearerToken(req), req.cookies?.printsafe_token]);
+    for (const digest of revoked) disconnectRevokedSession(digest);
+    res.clearCookie("printsafe_token");
+    return sendSuccess(res, 200, "Logout successful", null);
+  } catch (error) {
+    if (isDatabaseUnavailable(error)) return next(new AppError("Sign-out is temporarily unavailable.", 503));
+    logger.error({ code: error.code, type: error.name }, "Unexpected operator session revocation failure");
+    return next(new AppError("Internal Server Error", 500));
+  }
 });
 
 router.get("/me", requireAuth, async (req, res, next) => {

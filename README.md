@@ -125,6 +125,10 @@ Quiesce writers, workers, and printers before restoring the prior application fi
 
 ## Security Notes
 
+Operator logout persists revocation for the presented credentials. Other sign-ins stay active. Apply migration 007 before starting the backend. The serving process disconnects the revoked session's sockets immediately. Established connections also close at token expiry and recheck PostgreSQL on a 15-second schedule with a five-second check deadline. Remote-process revocations, operator deactivation, and reassignment are enforced by that refresh for idle sockets. Sign-out returns a failure if PostgreSQL cannot confirm revocation.
+
+For a rollback to backend code that predates revocation, retain the additive table and rotate the JWT signing key before reopening traffic. Require operators to sign in again. Earlier backend versions ignore the revocation ledger.
+
 - Operators authenticate; customers use short-lived session IDs from QR
 - The session TTL defaults to 15 minutes. Eligible file removal is tracked separately from session and job status.
 - Every backend runtime requires a provisioned `JWT_SECRET`. Generate one locally and put it in the ignored backend `.env` or the deployment secret store. Do not copy it into source or logs.

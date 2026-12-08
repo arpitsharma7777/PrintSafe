@@ -5,10 +5,11 @@ const net = require("node:net");
 const { once } = require("node:events");
 const { randomBytes } = require("node:crypto");
 const { io: ioClient } = require("socket.io-client");
+const jwt = require("jsonwebtoken");
 
 process.env.JWT_SECRET = randomBytes(32).toString("hex");
 process.env.JWT_EXPIRES_IN = "1h";
-const { signOperatorToken: signToken } = require("../src/config/auth");
+const { getAuthConfig, signOperatorToken: signToken } = require("../src/config/auth");
 
 const {
   initSocket,
@@ -316,5 +317,54 @@ test("join with own shopId succeeds and join with empty is ignored safely", asyn
     assert.equal(client.connected, true);
   } finally {
     await shutdown(server, [client].filter(Boolean));
+  }
+});
+
+test("an established operator socket leaves its shop when the credential expires", async () => {
+  const { server, url } = await createTestServer();
+  let client;
+  try {
+    const shortToken = jwt.sign({ sub: "op-a" }, getAuthConfig().key, { algorithm: "HS256", expiresIn: 4 });
+    ({ client } = await connectAndJoin(url, shortToken));
+    const reason = await waitFor(client, "disconnect", 5000);
+    assert.equal(reason, "io server disconnect");
+  } finally {
+    await shutdown(server, [client].filter(Boolean));
+  }
+});
+
+test("a socket whose operator changed shops cannot rejoin its former room", async () => {
+  let current = OPERATORS["op-a"];
+  const { server, url, io } = await createTestServer({ loadOperatorById: async () => current });
+  let client;
+  try {
+    ({ client } = await connectAndJoin(url, signToken("op-a")));
+    current = { ...current, shop_id: "shop-b" };
+    const disconnected = waitFor(client, "disconnect");
+    client.emit("join", "shop-a");
+    assert.equal(await disconnected, "io server disconnect");
+    assert.equal(io.sockets.adapter.rooms.has(buildShopRoom("shop-a")), false);
+  } finally {
+    await shutdown(server, [client].filter(Boolean));
+  }
+});
+
+test("the periodic authorization check disconnects an idle revoked socket", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let available = true;
+  const { server, url, io } = await createTestServer({
+    loadOperatorById: async () => available ? OPERATORS["op-a"] : null,
+  });
+  let client;
+  try {
+    ({ client } = await connectAndJoin(url, signToken("op-a")));
+    available = false;
+    const disconnected = waitFor(client, "disconnect");
+    t.mock.timers.tick(15_000);
+    assert.equal(await disconnected, "io server disconnect");
+    assert.equal(io.sockets.adapter.rooms.has(buildShopRoom("shop-a")), false);
+  } finally {
+    await shutdown(server, [client].filter(Boolean));
+    t.mock.timers.reset();
   }
 });

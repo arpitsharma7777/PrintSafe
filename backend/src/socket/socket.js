@@ -1,12 +1,14 @@
 const { Server } = require("socket.io");
-const { getAuthConfig, verifyOperatorToken } = require("../config/auth");
-const pool = require("../config/db");
+const { getAuthConfig } = require("../config/auth");
+const { loadSessionOperator, verifyOperatorSession } = require("../modules/auth/operatorSessions");
 const { allowCorsOrigin, isAllowedOrigin } = require("../config/browserOrigins");
 const logger = require("../utils/logger");
 
 let io = null;
 
 const buildShopRoom = (shopId) => `shop:${shopId}`;
+const revocationRoom = digest => `operator-session:${digest}`;
+const disconnectRevokedSession = digest => io?.in(revocationRoom(digest)).disconnectSockets(true);
 
 const extractToken = (handshake) => {
   const auth = handshake?.auth || {};
@@ -19,21 +21,13 @@ const extractToken = (handshake) => {
   return null;
 };
 
-const defaultLoadOperatorById = async (operatorId) => {
-  const result = await pool.query(
-    `SELECT id, shop_id, email, name, is_active FROM operators WHERE id = $1`,
-    [operatorId]
-  );
-  return result.rows[0] || null;
-};
-
 /**
  * Verify a JWT and resolve the active operator (with shop_id).
  * Does not trust client-supplied shop ids.
  */
-const verifySocketToken = async (
+const authenticateSocket = async (
   token,
-  { loadOperatorById = defaultLoadOperatorById } = {}
+  { loadOperatorById = loadSessionOperator } = {}
 ) => {
   if (!token) {
     const err = new Error("Authentication required");
@@ -41,22 +35,22 @@ const verifySocketToken = async (
     throw err;
   }
 
-  let payload;
+  let session;
   try {
-    payload = verifyOperatorToken(token);
+    session = verifyOperatorSession(token);
   } catch {
     const err = new Error("Invalid or expired token");
     err.status = 401;
     throw err;
   }
 
-  if (!payload?.sub) {
+  if (!session.operatorId) {
     const err = new Error("Invalid token payload");
     err.status = 401;
     throw err;
   }
 
-  const operator = await loadOperatorById(payload.sub);
+  const operator = await loadOperatorById(session.operatorId, session.digest);
   if (!operator || !operator.is_active || !operator.shop_id) {
     const err = new Error("Operator not found or inactive");
     err.status = 401;
@@ -64,12 +58,46 @@ const verifySocketToken = async (
   }
 
   return {
-    id: operator.id,
-    shop_id: operator.shop_id,
-    email: operator.email || null,
-    name: operator.name || null,
+    session,
+    operator: {
+      id: operator.id, shop_id: operator.shop_id,
+      email: operator.email || null, name: operator.name || null,
+    },
   };
 };
+
+const verifySocketToken = async (token, options) => (await authenticateSocket(token, options)).operator;
+
+function watchOperatorSession(socket, session, shopId, loadOperatorById) {
+  let checking;
+  const check = () => checking ??= (async () => {
+    let timer;
+    try {
+      const operator = await Promise.race([
+        loadOperatorById(session.operatorId, session.digest),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Operator authorization check timed out")), 5000);
+        }),
+      ]);
+      if (socket.connected && Date.now() < session.expiresAt &&
+          operator?.is_active && operator.shop_id === shopId) return true;
+    } catch {
+      logger.warn({ socketId: socket.id }, "Socket authorization could not be refreshed");
+    } finally {
+      clearTimeout(timer);
+      checking = undefined;
+    }
+    socket.disconnect(true);
+    return false;
+  })();
+  const expiry = setTimeout(() => socket.disconnect(true), Math.max(0, session.expiresAt - Date.now()));
+  const refresh = setInterval(check, 15_000);
+  socket.once("disconnect", () => {
+    clearTimeout(expiry);
+    clearInterval(refresh);
+  });
+  return check;
+}
 
 /**
  * Initialize Socket.IO with operator authentication and shop-room isolation.
@@ -80,7 +108,7 @@ const verifySocketToken = async (
  */
 const initSocket = (httpServer, deps = {}) => {
   getAuthConfig();
-  const loadOperatorById = deps.loadOperatorById || defaultLoadOperatorById;
+  const loadOperatorById = deps.loadOperatorById || loadSessionOperator;
   io = new Server(httpServer, {
     cors: {
       origin: allowCorsOrigin,
@@ -104,17 +132,15 @@ const initSocket = (httpServer, deps = {}) => {
     }
 
     try {
-      const operator = await verifySocketToken(token, { loadOperatorById });
+      const { operator, session } = await authenticateSocket(token, { loadOperatorById });
       socket.data.operator = operator;
+      socket.data.operatorSession = session;
       socket.data.shopId = operator.shop_id;
       socket.data.isAnonymous = false;
       return next();
     } catch (error) {
-      logger.warn(
-        { socketId: socket.id, message: error.message },
-        "Socket authentication failed"
-      );
-      return next(error);
+      logger.warn({ socketId: socket.id, code: error.code, status: error.status }, "Socket authentication failed");
+      return next(error.status === 401 ? error : new Error("Operator authentication unavailable"));
     }
   });
 
@@ -122,20 +148,20 @@ const initSocket = (httpServer, deps = {}) => {
     const operator = socket.data.operator || null;
     const shopId = socket.data.shopId || null;
     const isAnonymous = socket.data.isAnonymous === true;
+    const session = socket.data.operatorSession;
+    let checkSession;
+    if (session) {
+      socket.join(revocationRoom(session.digest));
+      checkSession = watchOperatorSession(socket, session, shopId, loadOperatorById);
+    }
 
     logger.info(
       { socketId: socket.id, operatorId: operator?.id, shopId, isAnonymous },
       "Socket connected"
     );
 
-    const joinOwnShop = () => {
-      if (!shopId) {
-        socket.emit("join:error", {
-          message: "Authentication required to join a shop room",
-        });
-        return;
-      }
-
+    const joinOwnShop = async () => {
+      if (!await checkSession()) return;
       const room = buildShopRoom(shopId);
       socket.join(room);
       socket.emit("shop:joined", { shopId, room });
@@ -147,7 +173,7 @@ const initSocket = (httpServer, deps = {}) => {
 
     // Auto-join only the authenticated operator's shop room.
     if (!isAnonymous) {
-      joinOwnShop();
+      void joinOwnShop();
     }
 
     socket.on("join", (requestedShopId) => {
@@ -164,7 +190,7 @@ const initSocket = (httpServer, deps = {}) => {
       }
 
       if (!requestedShopId || requestedShopId === shopId) {
-        joinOwnShop();
+        void joinOwnShop();
         return;
       }
 
@@ -185,6 +211,7 @@ const initSocket = (httpServer, deps = {}) => {
         "Socket disconnected"
       );
       socket.data.operator = null;
+      socket.data.operatorSession = null;
       socket.data.shopId = null;
     });
   });
@@ -212,4 +239,5 @@ module.exports = {
   buildShopRoom,
   extractToken,
   verifySocketToken,
+  disconnectRevokedSession,
 };

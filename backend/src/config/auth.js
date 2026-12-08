@@ -1,4 +1,4 @@
-const { createSecretKey } = require("node:crypto");
+const { createSecretKey, randomUUID } = require("node:crypto");
 const jwt = require("jsonwebtoken");
 
 const algorithm = "HS256";
@@ -41,7 +41,7 @@ function getAuthConfig() {
 
 function signOperatorToken(operatorId) {
   const { key, expiresInSeconds } = getAuthConfig();
-  return jwt.sign({ sub: operatorId }, key, { algorithm, expiresIn: expiresInSeconds });
+  return jwt.sign({ sub: operatorId }, key, { algorithm, expiresIn: expiresInSeconds, jwtid: randomUUID() });
 }
 
 function verifyOperatorToken(token) {

@@ -7,6 +7,7 @@ const { createClient } = require("redis");
 const migrations = path.resolve(__dirname, "../../db/migrations");
 
 const purgeMigration = "006_document_purges.sql";
+const revocationMigration = "007_operator_session_revocations.sql";
 
 async function verifyPurgeStates(client) {
   const key = "printsafe-upload-00000000-0000-0000-0000-000000000006.pdf";
@@ -70,8 +71,9 @@ async function verifyPurgeUpgrade(client, filenames) {
     await client.query("CREATE SCHEMA printsafe_purge_upgrade");
     await client.query("SET LOCAL search_path TO printsafe_purge_upgrade, public");
     assert.equal((await client.query("SELECT current_schema() AS name")).rows[0].name, "printsafe_purge_upgrade");
-    assert.equal(filenames.at(-1), purgeMigration);
-    for (const filename of filenames.slice(0, -1)) {
+    const purgeIndex = filenames.indexOf(purgeMigration);
+    assert.ok(purgeIndex >= 0);
+    for (const filename of filenames.slice(0, purgeIndex)) {
       await client.query(await fs.readFile(path.join(migrations, filename), "utf8"));
     }
     const shop = (await client.query("INSERT INTO shops (name, slug) VALUES ('Upgrade fixture', 'purge-upgrade') RETURNING id")).rows[0];
@@ -85,10 +87,25 @@ async function verifyPurgeUpgrade(client, filenames) {
     assert.deepEqual((await client.query("SELECT * FROM sessions WHERE id = $1", [session.id])).rows, [session]);
     assert.deepEqual((await client.query("SELECT * FROM jobs WHERE id = $1", [job.id])).rows, [job]);
     await verifyPurgeStates(client);
+    const { rows: [operator] } = await client.query(
+      "INSERT INTO operators (shop_id, email, password_hash) VALUES ($1, 'upgrade-fixture@printsafe.test', 'unused') RETURNING id, shop_id, is_active",
+      [shop.id]);
+    assert.ok(filenames.includes(revocationMigration));
+    await client.query(await fs.readFile(path.join(migrations, revocationMigration), "utf8"));
+    assert.deepEqual((await client.query("SELECT id, shop_id, is_active FROM operators WHERE id = $1", [operator.id])).rows, [operator]);
+    await verifyRevocationSchema(client);
   } finally {
     await client.query("ROLLBACK");
   }
   process.stdout.write("PostgreSQL: disposable 001 through 005 upgrade preserved synthetic records; both schemas accepted 17 valid row transitions and rejected 20 invalid combinations.\n");
+  process.stdout.write("PostgreSQL: disposable 006 to 007 upgrade preserved the synthetic operator and verified revocation schema.\n");
+}
+
+async function verifyRevocationSchema(client) {
+  const { rows: [record] } = await client.query(
+    "SELECT to_regclass(current_schema() || '.operator_session_revocations_expiry_idx') IS NOT NULL AS indexed, " +
+    "(SELECT count(*)::int FROM operator_session_revocations) AS records");
+  assert.deepEqual(record, { indexed: true, records: 0 });
 }
 
 async function checkPostgres(stage) {
@@ -121,6 +138,7 @@ async function checkPostgres(stage) {
       "to_regclass('public.document_purges_lease_idx') IS NOT NULL AS leases, " +
       "to_regclass('public.jobs_storage_key_idx') IS NOT NULL AS storage");
     assert.deepEqual(purge, { records: true, due: true, leases: true, storage: true });
+    await verifyRevocationSchema(client);
     await client.query("BEGIN");
     try { await verifyPurgeStates(client); }
     finally { await client.query("ROLLBACK"); }

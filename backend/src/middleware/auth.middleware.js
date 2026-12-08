@@ -1,4 +1,4 @@
-const { verifyOperatorToken } = require("../config/auth");
+const { verifyOperatorSession, loadSessionOperator } = require("../modules/auth/operatorSessions");
 const AppError = require("../utils/AppError");
 const pool = require("../config/db");
 const { isValidUuid } = require("../utils/validators");
@@ -18,18 +18,14 @@ const requireAuth = async (req, res, next) => {
       throw new AppError("Authentication required", 401);
     }
 
-    let payload;
+    let session;
     try {
-      payload = verifyOperatorToken(token);
+      session = verifyOperatorSession(token);
     } catch {
       throw new AppError("Invalid or expired token", 401);
     }
 
-    const operatorResult = await pool.query(
-      `SELECT id, shop_id, email, name, is_active FROM operators WHERE id = $1`,
-      [payload.sub]
-    );
-    const operator = operatorResult.rows[0];
+    const operator = await loadSessionOperator(session.operatorId, session.digest);
     if (!operator || !operator.is_active) {
       throw new AppError("Operator not found or inactive", 401);
     }
@@ -133,6 +129,7 @@ const requireJobShopAccess = async (req, res, next) => {
 };
 
 module.exports = {
+  getBearerToken,
   requireAuth,
   requireShopSlugAccess,
   requireShopHistoryAccess,

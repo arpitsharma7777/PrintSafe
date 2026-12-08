@@ -198,6 +198,27 @@ async function rejectToken(base, token, operation) {
     assert.deepEqual(await socketResult(base, token), { rejected: "Invalid or expired token" }), operationTimeoutMs);
 }
 
+async function checkRevokedSession(base, token, unaffectedToken, fixture) {
+  const headers = { Authorization: `Bearer ${token}` };
+  await track("revoked-rest-and-socket", async () => {
+    const response = await fetch(`${base}/api/auth/me`, {
+      headers, signal: AbortSignal.timeout(operationTimeoutMs),
+    });
+    assert.equal(response.status, 401);
+    await response.body.cancel();
+    assert.deepEqual(await socketResult(base, token), { rejected: "Operator not found or inactive" });
+  }, operationTimeoutMs);
+  await track("other-operator-session-remains-valid", async () => {
+    const response = await fetch(`${base}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${unaffectedToken}` },
+      signal: AbortSignal.timeout(operationTimeoutMs),
+    });
+    assert.equal(response.status, 200);
+    await response.body.cancel();
+    assert.deepEqual(await socketResult(base, unaffectedToken), { shopId: fixture.shopId });
+  }, operationTimeoutMs);
+}
+
 async function main() {
   const database = await track("verify-disposable-target", async () => {
     await identifyTempDirectory(process.cwd());
@@ -231,13 +252,37 @@ async function main() {
     for (const [index, bad] of invalid.entries()) {
       await rejectToken(base, bad, operations[index]);
     }
-    return valid;
+    const unaffected = await login(base, fixture, false);
+    assert.ok(valid !== unaffected, "Distinct sign-ins should issue separate credentials");
+    await track("logout-revokes-established-socket", async () => {
+      const socket = io(base, {
+        auth: { token: valid }, forceNew: true, reconnection: false, transports: ["websocket"], timeout: 2000,
+      });
+      const options = { signal: AbortSignal.timeout(operationTimeoutMs) };
+      try {
+        await once(socket, "shop:joined", options);
+        const disconnected = once(socket, "disconnect", options);
+        disconnected.catch(() => {});
+        const response = await fetch(`${base}/api/auth/logout`, {
+          method: "POST", headers: { Authorization: `Bearer ${valid}` },
+          signal: AbortSignal.timeout(operationTimeoutMs),
+        });
+        assert.equal(response.status, 200);
+        await response.body.cancel();
+        assert.equal((await disconnected)[0], "io server disconnect");
+      } finally {
+        socket.disconnect();
+      }
+    }, operationTimeoutMs);
+    await checkRevokedSession(base, valid, unaffected, fixture);
+    return { valid, unaffected };
   });
+  await withServer("test", base => checkRevokedSession(base, retired.valid, retired.unaffected, fixture));
   await withServer("production", async base => {
-    await rejectToken(base, retired, "retired-key");
+    await rejectToken(base, retired.unaffected, "retired-key");
     await login(base, fixture, true);
   });
-  console.log("Auth: real startup, REST and Socket.IO checks passed with HS256, matching JWT/cookie expiration, and retired-key rejection.");
+  console.log("Auth: REST and Socket.IO, signed-out socket disconnection, restart-persistent revocation, unaffected concurrent sessions, HS256, JWT/cookie expiration and key rotation passed.");
 }
 
 if (!process.connected) throw new Error("Auth checks require the disposable integration supervisor");
