@@ -1,6 +1,6 @@
 # Audit progress
 
-- Branch `feature/beta-hardening-p0`. Last accepted commit `998753a60f8d7b931eac1660580631b51e998e9d`.
+- Branch `feature/beta-hardening-p0`. Last accepted implementation commit `101a2cf38ed97d24e569a54c7415b2958d8232ba`.
 - The issue tracker records 13 RESOLVED issues, PS-08 and PS-09 as PARTIAL, and 12 OPEN issues.
 - Batch 1 verified both locked candidates. The remaining upstream advisory is tracked in PS-08 and PS-09. Phase 04A.1 diagnostics retain the eight-second deadline. No redaction defect was observed, and the cause of historical timeouts is unconfirmed.
 - Batch 1 paths are `AGENTS.md`, the three execution records, the audit tracker, both backend dependency files, `backend/tests/authLogging.test.js`, and the frontend lockfile. The scoped Batch 1 commit is identified by `fix(deps): stabilize PrintSafe audit dependencies` on this branch.
