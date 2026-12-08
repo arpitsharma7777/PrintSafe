@@ -10,6 +10,10 @@ export default defineConfig({
     },
   },
   server: {
+    // The backend allowlists exactly FRONTEND_URL. Fail instead of silently
+    // moving to another port, which would be blocked by CORS.
+    port: 5173,
+    strictPort: true,
     proxy: {
       '/api': {
         target: process.env.VITE_API_PROXY || 'http://localhost:5000',
@@ -25,5 +29,9 @@ export default defineConfig({
         ws: true,
       },
     },
+  },
+  preview: {
+    port: 5173,
+    strictPort: true,
   },
 })

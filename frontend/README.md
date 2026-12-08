@@ -14,6 +14,8 @@ npm run dev
 
 Vite serves the app on `http://localhost:5173` and proxies development API traffic when `VITE_API_PROXY` is set. Run the backend on the configured API origin before signing in.
 
+The dev and preview servers are pinned to port 5173 with `strictPort` because the backend allowlists exactly `FRONTEND_URL`. If port 5173 is already in use, stop the other server instead of letting Vite move to 5174; an unlisted origin is rejected by CORS.
+
 ## Environment
 
 | Variable | Purpose |

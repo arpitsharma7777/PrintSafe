@@ -130,3 +130,10 @@ Use the snapshots `printsafe-batch3-print-before-wdHL6w`, `printsafe-batch3-boun
 - Added `SHOP_PRINTER_ALLOWLIST` (with a safe `{}` default) and `LOG_LEVEL` to `backend/.env.example`. Removed the unused `VITE_APP_URL` from `frontend/.env.example`; no frontend source consumes it.
 - Added `scripts/checkDocs.js`, which verifies relative Markdown links across the root and `docs` documents and runs first in the release gate. All 9 documents passed.
 - Browser UI checks remain waived by the owner, Windows graceful signal delivery remains unverified, and physical printing remains unverified.
+
+### Local development origin correction
+
+- After Batch 5, a second Vite server auto-selected `http://localhost:5174` because the verified preview already held `http://localhost:5173`. The backend allowlists exactly `FRONTEND_URL=http://localhost:5173`, so browser login and Socket.IO polling from 5174 were blocked by CORS. The database was not involved.
+- The development ledger still records migrations 001–009, and `document_purges`, `operator_session_revocations`, and `print_attempts` all exist. No 42P01 error is present in the current stack.
+- The stray 5174 server was stopped and the dev and preview servers are now pinned to port 5173 with `strictPort`. The dev server was restarted on 5173. The login preflight returned 204 with `Access-Control-Allow-Origin: http://localhost:5173`, and the Socket.IO polling handshake returned 200 with the same allow-origin. Origin 5174 was denied, and port 5174 is closed.
+- No application code, API, authentication, database, or security behavior changed. The correction is a Vite server port pin plus documentation.
