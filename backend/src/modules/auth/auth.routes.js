@@ -19,7 +19,6 @@ const cookieOptions = () => {
     httpOnly: true,
     sameSite: isProd ? "none" : "lax",
     secure: isProd,
-    maxAge: getAuthConfig().expiresInSeconds * 1000,
   };
 };
 
@@ -28,7 +27,11 @@ router.post("/login", loginRateLimiter, async (req, res, next) => {
     const { email, password } = req.body || {};
     const result = await login(email, password);
 
-    res.cookie("printsafe_token", result.token, cookieOptions());
+    res.set("Cache-Control", "no-store");
+    res.cookie("printsafe_token", result.token, {
+      ...cookieOptions(),
+      maxAge: getAuthConfig().expiresInSeconds * 1000,
+    });
 
     return sendSuccess(res, 200, "Login successful", {
       token: result.token,
@@ -46,7 +49,7 @@ router.post("/logout", async (req, res, next) => {
   try {
     const revoked = await revokeOperatorSessions([getBearerToken(req), req.cookies?.printsafe_token]);
     for (const digest of revoked) disconnectRevokedSession(digest);
-    res.clearCookie("printsafe_token");
+    res.clearCookie("printsafe_token", cookieOptions());
     return sendSuccess(res, 200, "Logout successful", null);
   } catch (error) {
     if (isDatabaseUnavailable(error)) return next(new AppError("Sign-out is temporarily unavailable.", 503));
@@ -58,6 +61,7 @@ router.post("/logout", async (req, res, next) => {
 router.get("/me", requireAuth, async (req, res, next) => {
   try {
     const result = await getMe(req.operator.id);
+    res.set("Cache-Control", "no-store");
     return sendSuccess(res, 200, "Operator fetched successfully", result);
   } catch (error) {
     return next(error);

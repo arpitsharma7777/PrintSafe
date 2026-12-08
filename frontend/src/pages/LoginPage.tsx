@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Shield, LogIn } from "lucide-react";
 import { useLogin } from "../features/shop/api/shop";
 import { useAuthStore } from "../store/authStore";
@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
+  const [search] = useSearchParams();
   const login = useLogin();
   const setAuth = useAuthStore((s) => s.setAuth);
 
@@ -22,7 +23,9 @@ export const LoginPage: React.FC = () => {
     try {
       const data = await login.mutateAsync({ email, password });
       setAuth(data);
-      navigate(`/dashboard/${encodeURIComponent(data.shop.slug)}`, { replace: true });
+      const dashboard = `/dashboard/${encodeURIComponent(data.shop.slug)}`;
+      const next = search.get("next");
+      navigate(next?.startsWith(dashboard + "?") ? dashboard + next.slice(dashboard.length) : dashboard, { replace: true });
     } catch (err) {
       const axiosError = err as { response?: { data?: { message?: string } } };
       setError(axiosError.response?.data?.message || "Login failed. Please try again.");

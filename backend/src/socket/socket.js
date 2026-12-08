@@ -1,4 +1,5 @@
 const { Server } = require("socket.io");
+const cookieParser = require("cookie-parser");
 const { getAuthConfig } = require("../config/auth");
 const { loadSessionOperator, verifyOperatorSession } = require("../modules/auth/operatorSessions");
 const { allowCorsOrigin, isAllowedOrigin } = require("../config/browserOrigins");
@@ -120,11 +121,15 @@ const initSocket = (httpServer, deps = {}) => {
       callback(null, origin === undefined || isAllowedOrigin(origin));
     },
   });
+  io.engine.use(cookieParser());
 
   io.use(async (socket, next) => {
-    const token = extractToken(socket.handshake);
+    const cookieAuth = socket.handshake.auth?.operator === true;
+    const token = extractToken(socket.handshake) ||
+      (cookieAuth ? socket.request.cookies?.printsafe_token : null);
 
     if (!token) {
+      if (cookieAuth) return next(new Error("Authentication required"));
       socket.data.operator = null;
       socket.data.shopId = null;
       socket.data.isAnonymous = true;

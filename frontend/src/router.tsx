@@ -3,7 +3,7 @@ import { LandingPage } from "./pages/LandingPage";
 import { ExpiredPage } from "./pages/ExpiredPage";
 import { ErrorPage } from "./pages/ErrorPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
-import { ProtectedRoute, ShopDashboardRedirect } from "./components/auth/ProtectedRoute";
+import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 
 const loadingPage = <p role="status" className="p-6 text-center text-sm">Loading page…</p>;
 
@@ -18,11 +18,7 @@ export const router = createBrowserRouter([
     lazy: async () => ({ Component: (await import("./pages/LoginPage")).LoginPage }),
   },
   {
-    path: "/dashboard",
-    element: <ShopDashboardRedirect />,
-  },
-  {
-    path: "/dashboard/:shopSlug",
+    path: "/dashboard/:shopSlug?",
     hydrateFallbackElement: loadingPage,
     element: (
       <ProtectedRoute />

@@ -10,6 +10,7 @@ const jwt = require("jsonwebtoken");
 process.env.JWT_SECRET = randomBytes(32).toString("hex");
 process.env.JWT_EXPIRES_IN = "1h";
 const { getAuthConfig, signOperatorToken: signToken } = require("../src/config/auth");
+const { verifyOperatorSession } = require("../src/modules/auth/operatorSessions");
 
 const {
   initSocket,
@@ -166,6 +167,57 @@ test("valid operator connects and auto-joins own shop room", async () => {
   } catch (err) {
     await shutdown(server, []);
     throw err;
+  }
+});
+
+test("browser cookies authenticate only explicit operator sockets and enforce revocation", async t => {
+  const revoked = new Set();
+  const { server, url } = await createTestServer({
+    loadOperatorById: async (id, digest) => revoked.has(digest) ? null : loadOperatorById(id),
+  });
+  const clients = [];
+  t.after(() => shutdown(server, clients));
+
+  const token = signToken("op-a");
+  const cookie = `theme=dark; printsafe_token=${token}`;
+  const connectBrowser = (operator, header = cookie) => {
+    const client = ioClient(url, {
+      autoConnect: false,
+      forceNew: true,
+      reconnection: false,
+      auth: operator ? { operator: true } : {},
+      extraHeaders: { Cookie: header },
+    });
+    clients.push(client);
+    return client;
+  };
+
+  const operator = connectBrowser(true);
+  const joined = waitFor(operator, "shop:joined");
+  operator.connect();
+  assert.equal((await joined).room, buildShopRoom("shop-a"));
+
+  const guest = connectBrowser(false);
+  const connected = onceConnected(guest);
+  guest.connect();
+  await connected;
+  const denied = waitFor(guest, "join:error");
+  guest.emit("join", "shop-a");
+  assert.equal((await denied).message, "Authentication required to join a shop room");
+
+  revoked.add(verifyOperatorSession(token).digest);
+  const expired = jwt.sign({ sub: "op-a", iat: Math.floor(Date.now() / 1000) - 10 },
+    getAuthConfig().key, { algorithm: "HS256", expiresIn: 1 });
+  for (const [header, expected] of [
+    [cookie, "Operator not found or inactive"],
+    ["theme=dark", "Authentication required"],
+    ["printsafe_token=invalid", "Invalid or expired token"],
+    [`printsafe_token=${expired}`, "Invalid or expired token"],
+  ]) {
+    const rejected = connectBrowser(true, header);
+    const error = waitFor(rejected, "connect_error");
+    rejected.connect();
+    assert.equal((await error).message, expected);
   }
 });
 

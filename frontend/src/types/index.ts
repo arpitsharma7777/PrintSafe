@@ -46,7 +46,6 @@ export interface Operator {
 }
 
 export interface AuthSession {
-  token: string;
   operator: Operator;
   shop: Shop;
 }

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import { useUiStore } from "../../../store/uiStore";
+import { apiClient } from "../../../lib/apiClient";
 import type { Job } from "../../../types";
 import type { PrintOptions } from "../api/jobs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
@@ -59,17 +60,10 @@ const PreviewBody: React.FC<{
 
     const load = async () => {
       try {
-        const token = localStorage.getItem("printsafe_token");
-        const base = import.meta.env.VITE_API_URL || "/api";
-        const response = await fetch(`${base}/jobs/${job.id}/preview`, {
-          credentials: "include",
+        const { data: blob } = await apiClient.get<Blob>(`/jobs/${job.id}/preview`, {
+          responseType: "blob",
           signal: controller.signal,
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
-        if (!response.ok) {
-          throw new Error("Preview unavailable");
-        }
-        const blob = await response.blob();
         if (controller.signal.aborted) return;
         revoked = URL.createObjectURL(blob);
         setPreviewUrl(revoked);

@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../../lib/apiClient";
-import type { ApiResponse, Shop, AuthSession, Operator } from "../../../types";
+import type { ApiResponse, Shop, AuthSession } from "../../../types";
 
 export const useShopProfile = (shopSlug: string | undefined) => {
   return useQuery<Shop>({
@@ -8,7 +8,7 @@ export const useShopProfile = (shopSlug: string | undefined) => {
     queryFn: async () => {
       if (!shopSlug) throw new Error("Shop slug is required");
       const response = await apiClient.get<ApiResponse<{ shop: Shop }>>(
-        `/shops/${shopSlug}/operator-profile`
+        `/shops/${encodeURIComponent(shopSlug)}/operator-profile`
       );
       return response.data.data.shop;
     },
@@ -21,8 +21,9 @@ export const useUpdateShopProfile = (shopSlug: string | undefined) => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload: { name?: string; phone?: string; address?: string }) => {
+      if (!shopSlug) throw new Error("Shop slug is required");
       const response = await apiClient.patch<ApiResponse<{ shop: Shop }>>(
-        `/shops/${shopSlug}/profile`,
+        `/shops/${encodeURIComponent(shopSlug)}/profile`,
         payload
       );
       return response.data.data.shop;
@@ -38,8 +39,9 @@ export const useUpdateShopSettings = (shopSlug: string | undefined) => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload: { preferredPrinter?: string | null }) => {
+      if (!shopSlug) throw new Error("Shop slug is required");
       const response = await apiClient.patch<ApiResponse<{ shop: Shop }>>(
-        `/shops/${shopSlug}/settings`,
+        `/shops/${encodeURIComponent(shopSlug)}/settings`,
         payload
       );
       return response.data.data.shop;
@@ -61,33 +63,5 @@ export const useLogin = () => {
       return response.data.data;
     },
     onSuccess: () => queryClient.clear(),
-  });
-};
-
-export const useLogout = () => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async () => {
-      await apiClient.post("/auth/logout");
-    },
-    onSettled: () => {
-      localStorage.removeItem("printsafe_token");
-      localStorage.removeItem("printsafe_operator");
-      localStorage.removeItem("printsafe_shop");
-      queryClient.clear();
-    },
-  });
-};
-
-export const useMe = () => {
-  return useQuery<{ operator: Operator; shop: Shop }>({
-    queryKey: ["auth", "me"],
-    queryFn: async () => {
-      const response = await apiClient.get<ApiResponse<{ operator: Operator; shop: Shop }>>(
-        "/auth/me"
-      );
-      return response.data.data;
-    },
-    retry: false,
   });
 };

@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useJobs, usePrintJob, useDeleteJob, usePrinters, type PrintOptions } from "../features/queue/api/jobs";
 import { useShopProfile, useUpdateShopSettings } from "../features/shop/api/shop";
@@ -38,23 +38,24 @@ export const QueuePage: React.FC = () => {
   const { status } = useSocket();
   const previewJobId = useUiStore(state => state.activePreviewJobId);
 
-  const operator = useAuthStore((s) => s.operator);
-  const authShop = useAuthStore((s) => s.shop);
+  const operator = useAuthStore((s) => s.session?.operator);
+  const authShop = useAuthStore((s) => s.session?.shop);
   const shopSlug = authShop?.slug ?? "";
 
-  const { data: shop, isLoading: shopLoading } = useShopProfile(shopSlug);
+  const { data: shop, isLoading: shopLoading, isError: shopError, refetch: refetchShop } = useShopProfile(shopSlug);
   const updateSettings = useUpdateShopSettings(shopSlug);
 
   useQueueSocket(authShop?.id);
 
-  const { data: jobs = [], isLoading, isError, error, refetch } = useJobs(shop?.id);
+  const { data: jobs = [], isLoading, isError, error, refetch } = useJobs(authShop?.id);
   const printMutation = usePrintJob();
   const deleteMutation = useDeleteJob();
   const { data: printers = [] } = usePrinters();
 
-  const [sidebarTab, setSidebarTab] = useState<
-    "dashboard" | "qrcode" | "history" | "analytics" | "settings"
-  >("dashboard");
+  const [search, setSearch] = useSearchParams();
+  const view = search.get("view");
+  const sidebarTab = view === "qrcode" || view === "history" || view === "settings" ? view : "dashboard";
+  const [logoutError, setLogoutError] = useState(false);
 
   const [printingJob, setPrintingJob] = useState<Job | null>(null);
   const [printProgress, setPrintProgress] = useState(0);
@@ -156,10 +157,11 @@ export const QueuePage: React.FC = () => {
 
   const isActionLoading = printMutation.isPending || deleteMutation.isPending;
 
-  const backendBaseUrl = (import.meta.env.VITE_WS_URL || "http://localhost:5000").replace(/\/$/, "");
+  const apiBase = (import.meta.env.VITE_API_URL || "/api").replace(/\/$/, "");
+  const encodedSlug = encodeURIComponent(shopSlug);
   // Customer QR should point at backend public redirect which creates a session
-  const customerLink = `${backendBaseUrl}/s/${shopSlug}`;
-  const qrImageUrl = `${backendBaseUrl}/api/shops/${shopSlug}/qr`;
+  const customerLink = new URL(`../s/${encodedSlug}`, new URL(apiBase + "/", window.location.origin)).href;
+  const qrImageUrl = `${apiBase}/shops/${encodedSlug}/qr`;
 
   const handleCopyLink = () => {
     if (customerLink) {
@@ -170,9 +172,14 @@ export const QueuePage: React.FC = () => {
   };
 
   const handleLogout = async () => {
-    await useAuthStore.getState().logout();
-    queryClient.clear();
-    navigate("/login");
+    setLogoutError(false);
+    try {
+      await useAuthStore.getState().logout();
+      queryClient.clear();
+      navigate("/login");
+    } catch {
+      setLogoutError(true);
+    }
   };
 
   const operatorName = operator?.name || operator?.email || "Operator";
@@ -202,7 +209,7 @@ export const QueuePage: React.FC = () => {
               <button
                 key={id}
                 aria-pressed={sidebarTab === id}
-                onClick={() => setSidebarTab(id)}
+                onClick={() => setSearch(id === "dashboard" ? {} : { view: id })}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all duration-200 ${
                   sidebarTab === id
                     ? "bg-blue-50 text-blue-600 dark:bg-blue-950/20 dark:text-blue-400"
@@ -229,6 +236,7 @@ export const QueuePage: React.FC = () => {
             <LogOut className="h-4 w-4" />
             Logout
           </button>
+          {logoutError && <p role="alert" className="mt-2 text-xs text-rose-600">Sign-out failed. Try again.</p>}
         </div>
       </aside>
 
@@ -287,7 +295,7 @@ export const QueuePage: React.FC = () => {
 
         <main className="flex-1 min-w-0 p-3 sm:p-6 space-y-6 overflow-y-auto max-w-6xl w-full mx-auto">
           {sidebarTab === "dashboard" ? (
-            isLoading || shopLoading ? (
+            isLoading ? (
               <div className="space-y-6 animate-pulse">
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                   {[...Array(4)].map((_, i) => (
@@ -371,17 +379,18 @@ export const QueuePage: React.FC = () => {
                       )}
                     </Button>
                   </div>
-                  <p className="text-[10px] text-slate-400">
-                    Preferred: point customers at the shop QR redirect ({backendBaseUrl}/s/
-                    {shopSlug})
-                  </p>
                 </div>
               </div>
             </div>
           ) : sidebarTab === "history" ? (
-            <HistoryView shopId={shop?.id} />
-          ) : sidebarTab === "settings" ? (
-            <SettingsView
+            <HistoryView shopId={authShop?.id} />
+          ) : (
+            shopLoading ? <p role="status">Loading settings...</p> : shopError || !shop ? (
+              <div role="alert">
+                <p>Failed to load settings.</p>
+                <Button onClick={() => void refetchShop()}>Retry</Button>
+              </div>
+            ) : <SettingsView
               key={shop?.id || "settings"}
               shop={shop}
               printers={printers}
@@ -389,16 +398,6 @@ export const QueuePage: React.FC = () => {
               onPrinterChange={handlePrinterChange}
               sessionTtlMinutes={undefined}
             />
-          ) : (
-            <div className="border border-dashed rounded-2xl bg-white dark:bg-slate-900 p-12 text-center text-slate-400 select-none">
-              <Settings className="h-10 w-10 text-slate-350 mx-auto mb-3" />
-              <h3 className="font-extrabold text-sm capitalize text-slate-655">
-                {sidebarTab}
-              </h3>
-              <p className="text-xs text-slate-400 max-w-[200px] mx-auto mt-1 leading-relaxed">
-                Coming soon.
-              </p>
-            </div>
           )}
         </main>
       </div>

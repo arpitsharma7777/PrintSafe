@@ -20,6 +20,8 @@ export const useJobs = (shopId: string | undefined) => {
       return response.data.data.jobs.map(normalizeJob);
     },
     enabled: !!shopId,
+    refetchInterval: 20_000,
+    refetchOnWindowFocus: true,
   });
 };
 
@@ -59,6 +61,7 @@ export const useJobHistory = (shopId: string | undefined, filters: HistoryFilter
         }>
       >("/jobs/history", {
         params: {
+          shopId,
           status: filters.status,
           from: filters.from,
           to: filters.to,

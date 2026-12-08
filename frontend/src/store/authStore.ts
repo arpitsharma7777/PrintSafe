@@ -1,87 +1,58 @@
 import { create } from "zustand";
-import type { Operator, Shop } from "../types";
+import type { AuthSession } from "../types";
 
 interface AuthState {
-  token: string | null;
-  operator: Operator | null;
-  shop: Shop | null;
-  isLoading: boolean;
-  identityVerified: boolean;
-  setAuth: (payload: { token: string; operator: Operator; shop: Shop }) => void;
-  setShop: (shop: Shop) => void;
+  session: AuthSession | null;
+  status: "initial" | "checking" | "authenticated" | "anonymous" | "unavailable";
+  setAuth: (session: AuthSession) => void;
   clearAuth: () => void;
   hydrate: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
-const TOKEN_KEY = "printsafe_token";
-const OPERATOR_KEY = "printsafe_operator";
-const SHOP_KEY = "printsafe_shop";
-
-function readIdentity<T>(key: string): T | null {
-  try {
-    return JSON.parse(localStorage.getItem(key) || "null");
-  } catch {
-    return null;
+try {
+  // Remove credentials and identity cached by older builds.
+  for (const key of ["printsafe_token", "printsafe_operator", "printsafe_shop"]) {
+    localStorage.removeItem(key);
   }
+} catch {
+  // Cookie authentication also works when storage is unavailable.
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
-  token: localStorage.getItem(TOKEN_KEY),
-  operator: readIdentity<Operator>(OPERATOR_KEY),
-  shop: readIdentity<Shop>(SHOP_KEY),
-  isLoading: false,
-  identityVerified: false,
+  session: null,
+  status: "initial",
 
-  setAuth: ({ token, operator, shop }) => {
-    localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(OPERATOR_KEY, JSON.stringify(operator));
-    localStorage.setItem(SHOP_KEY, JSON.stringify(shop));
-    set({ token, operator, shop, isLoading: false, identityVerified: true });
+  setAuth: ({ operator, shop }) => {
+    if (!operator || !shop?.slug || operator.shop_id !== shop.id) {
+      throw new Error("Operator shop could not be verified");
+    }
+    set({ session: { operator, shop }, status: "authenticated" });
   },
 
-  setShop: (shop) => {
-    localStorage.setItem(SHOP_KEY, JSON.stringify(shop));
-    set({ shop });
-  },
-
-  clearAuth: () => {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(OPERATOR_KEY);
-    localStorage.removeItem(SHOP_KEY);
-    set({ token: null, operator: null, shop: null, isLoading: false, identityVerified: false });
-  },
+  clearAuth: () => set({ session: null, status: "anonymous" }),
 
   hydrate: async () => {
-    const { token, isLoading } = get();
-    if (!token || isLoading) return;
+    const { status } = get();
+    if (status !== "initial" && status !== "unavailable") return;
 
-    set({ isLoading: true });
+    set({ status: "checking" });
+    const attempt = get();
     try {
-      const { apiClient } = await import("../lib/apiClient");
-      const response = await apiClient.get<{
-        data: { operator: Operator; shop: Shop };
-      }>("/auth/me");
-      const { operator, shop } = response.data.data;
-      if (get().token !== token) return;
-      if (!operator || !shop?.slug || operator.shop_id !== shop.id) {
-        get().clearAuth();
-        return;
-      }
-      get().setAuth({ token, operator, shop });
+      const { readOperatorSession } = await import("../lib/apiClient");
+      const session = await readOperatorSession();
+      if (get() !== attempt) return;
+      if (session) get().setAuth(session);
+      else get().clearAuth();
     } catch {
-      if (get().token === token) get().clearAuth();
+      if (get() === attempt) set({ session: null, status: "unavailable" });
     }
   },
 
   logout: async () => {
-    const { token } = get();
-    try {
-      const { apiClient } = await import("../lib/apiClient");
-      await apiClient.post("/auth/logout");
-    } catch {
-      // ignore network errors on logout
-    }
-    if (get().token === token) get().clearAuth();
+    const { session } = get();
+    const { apiClient } = await import("../lib/apiClient");
+    await apiClient.post("/auth/logout");
+    if (get().session === session) get().clearAuth();
   },
 }));

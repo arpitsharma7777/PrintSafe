@@ -131,3 +131,5 @@ PS-13 and PS-14 record attempt ownership, acknowledged copies, and unresolved di
 ## Batch 4 UI and performance acceptance
 
 PS-20 bounds expiry discovery, adds queue and history index support, and coalesces shop-specific cache refreshes. PS-21 uses API responses for authoritative customer status and retains status after expiry. PS-23 adds mobile layout support, a keyboard upload control, and progress driven by actual transferred bytes. PS-24 splits route and PDF code, aborts obsolete preview requests, and cleans up preview object URLs. [Verification and limitations](audit-verification.md#batch-4)
+
+The pre-Batch 5 Chrome regression check reverified PS-02, PS-04, PS-10, PS-20, PS-22, and PS-24 behavior on a migrated disposable stack. The frontend restored operator sessions from the HttpOnly cookie, preserved History and Settings URLs, and recovered the authorized queue after reconnect. The running development stack still requires a separate rollout. [Verification and local prerequisites](audit-verification.md#operator-workflow-regression-before-batch-5)

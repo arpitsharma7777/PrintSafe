@@ -5,23 +5,29 @@ import { useAuthStore } from "../../store/authStore";
 export const ProtectedRoute: React.FC = () => {
   const location = useLocation();
   const { shopSlug } = useParams();
-  const token = useAuthStore(s => s.token);
-  const operator = useAuthStore(s => s.operator);
-  const shop = useAuthStore(s => s.shop);
+  const shop = useAuthStore(s => s.session?.shop);
+  const status = useAuthStore(s => s.status);
   const hydrate = useAuthStore(s => s.hydrate);
-  const identityVerified = useAuthStore(s => s.identityVerified);
-  const hasIdentity = identityVerified && !!operator && !!shop?.slug && shop.id === operator.shop_id;
 
   useEffect(() => {
-    if (token && !hasIdentity) void hydrate();
-  }, [token, hasIdentity, hydrate]);
+    if (status === "initial") void hydrate();
+  }, [status, hydrate]);
 
-  if (!token) {
+  if (status === "anonymous") {
     const next = encodeURIComponent(location.pathname + location.search);
     return <Navigate to={`/login?next=${next}`} replace />;
   }
 
-  if (!hasIdentity) {
+  if (status === "unavailable") {
+    return (
+      <div role="alert" className="min-h-screen flex items-center justify-center gap-3 text-sm">
+        Could not verify your operator session.
+        <button className="underline" onClick={() => void hydrate()}>Retry</button>
+      </div>
+    );
+  }
+
+  if (!shop) {
     return (
       <div className="min-h-screen flex items-center justify-center text-sm text-slate-400 font-sans">
         Checking session...
@@ -30,13 +36,8 @@ export const ProtectedRoute: React.FC = () => {
   }
 
   if (shopSlug !== shop.slug) {
-    return <Navigate to={`/dashboard/${encodeURIComponent(shop.slug)}`} replace />;
+    return <Navigate to={`/dashboard/${encodeURIComponent(shop.slug)}${location.search}`} replace />;
   }
 
   return <Outlet />;
-};
-
-export const ShopDashboardRedirect: React.FC = () => {
-  const slug = useAuthStore(s => s.shop?.slug);
-  return <Navigate to={slug ? `/dashboard/${encodeURIComponent(slug)}` : "/login"} replace />;
 };

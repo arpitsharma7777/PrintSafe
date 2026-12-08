@@ -5,7 +5,7 @@ import { SocketContext } from "./socketContext";
 import type { ConnectionStatus } from "./socketContext";
 
 export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const token = useAuthStore(s => s.token);
+  const session = useAuthStore(s => s.session);
   const socket = useMemo(() => {
     const wsUrl = import.meta.env.VITE_WS_URL || window.location.origin;
     return io(wsUrl, {
@@ -14,9 +14,9 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       withCredentials: true,
       reconnectionAttempts: 10,
       reconnectionDelay: 1000,
-      auth: token ? { token } : {},
+      auth: session ? { operator: true } : {},
     });
-  }, [token]);
+  }, [session]);
   const [status, setStatus] = useState<ConnectionStatus>(() =>
     socket.connected ? "connected" : "disconnected"
   );

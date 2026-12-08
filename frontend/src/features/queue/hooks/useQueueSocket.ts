@@ -19,6 +19,7 @@ export const useQueueSocket = (shopId?: string | null) => {
     };
 
     socket.on("connect", invalidateQueue);
+    socket.on("shop:joined", invalidateQueue);
     socket.on("job:created", invalidateQueue);
     socket.on("job:printing", invalidateQueue);
     socket.on("job:printed", invalidateQueue);
@@ -28,6 +29,7 @@ export const useQueueSocket = (shopId?: string | null) => {
     return () => {
       clearTimeout(pending);
       socket.off("connect", invalidateQueue);
+      socket.off("shop:joined", invalidateQueue);
       socket.off("job:created", invalidateQueue);
       socket.off("job:printing", invalidateQueue);
       socket.off("job:printed", invalidateQueue);
