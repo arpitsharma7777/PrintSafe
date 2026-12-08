@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { useJobs, usePrintJob, useDeleteJob, usePrinters } from "../features/queue/api/jobs";
+import { useJobs, usePrintJob, useDeleteJob, usePrinters, type PrintOptions } from "../features/queue/api/jobs";
 import { useShopProfile, useUpdateShopSettings } from "../features/shop/api/shop";
 import { useQueueSocket } from "../features/queue/hooks/useQueueSocket";
 import { QueueStats } from "../features/queue/components/QueueStats";
@@ -73,10 +73,6 @@ export const QueuePage: React.FC = () => {
   const [printProgress, setPrintProgress] = useState(0);
   const [showCompletedScreen, setShowCompletedScreen] = useState(false);
   const [deleteJobId, setDeleteJobId] = useState<string | null>(null);
-  const [printOptions, setPrintOptions] = useState<{ copies: number; pageRange: string }>({
-    copies: 1,
-    pageRange: "all",
-  });
 
   const [selectedPrinter, setSelectedPrinter] = useState<string>(() => {
     return localStorage.getItem("printsafe:preferred_printer") || "";
@@ -133,7 +129,7 @@ export const QueuePage: React.FC = () => {
 
   const connection = statusMap[status] || statusMap.disconnected;
 
-  const handlePrint = (jobId: string, options?: { copies?: number; pageRange?: string }) => {
+  const handlePrint = (jobId: string, { copies, pageRange }: PrintOptions) => {
     if (!effectivePrinter) {
       alert("Please select a printer from the header before printing.");
       return;
@@ -141,9 +137,6 @@ export const QueuePage: React.FC = () => {
 
     const targetJob = jobs.find((j) => j.id === jobId);
     if (!targetJob) return;
-
-    const copies = options?.copies ?? printOptions.copies ?? 1;
-    const pageRange = options?.pageRange ?? printOptions.pageRange ?? "all";
 
     setPrintingJob(targetJob);
     setPrintProgress(50);
@@ -345,7 +338,6 @@ export const QueuePage: React.FC = () => {
                   onPrint={handlePrint}
                   onDelete={handleDelete}
                   isActionLoading={isActionLoading}
-                  onPrintOptionsChange={setPrintOptions}
                 />
               </>
             )

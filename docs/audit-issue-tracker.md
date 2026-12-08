@@ -15,7 +15,7 @@ Baseline commit `ef7158211141f6ed62bbaf98bead5f64295c69f7` on `feature/beta-hard
 | PS-09 | Medium | Frontend and build dependency advisories | [Frontend lockfile](../frontend/package-lock.json) | Open |
 | PS-10 | High | Upload, preview, and print session eligibility | [Job service](../backend/src/modules/jobs/jobs.service.js#L60), [preview controller](../backend/src/modules/jobs/jobs.controller.js#L73), [session transaction](../backend/src/modules/session/session.repository.js#L50) | RESOLVED |
 | PS-11 | High | PDF validation and processing bounds | [PDF utils](../backend/src/modules/jobs/pdfUtils.js#L11), [upload limits](../backend/src/middleware/upload.middleware.js#L55) | Open |
-| PS-12 | High | Invalid print options can submit the full document | [Range parser](../backend/src/modules/jobs/pdfUtils.js#L29), [print service](../backend/src/modules/jobs/jobs.service.js#L164) | Open |
+| PS-12 | High | Invalid print options can submit the full document | [Range parser](../backend/src/modules/jobs/pdfUtils.js#L29), [print service](../backend/src/modules/jobs/jobs.service.js#L164) | RESOLVED |
 | PS-13 | High | Print attempt durability and duplicate copies | [Spool submission](../backend/src/modules/jobs/jobs.service.js#L187) | Open |
 | PS-14 | High | Deletion races and printer-lock ownership | [Failure update](../backend/src/modules/jobs/jobs.repository.js#L88), [printer lock](../backend/src/modules/printer/printer.service.js#L51) | Open |
 | PS-15 | High | Purge confirmation, retry, and retention | [File deletion](../backend/src/modules/jobs/jobs.service.js#L47), [cleanup](../backend/src/modules/cleanup/cleanup.service.js#L20) | Open |
@@ -61,3 +61,19 @@ Native POSIX signal delivery was not verified on Windows. Power loss or uncatcha
 | Owned-resource cleanup | All four isolated projects left zero containers, networks, volumes, or temporary directories. Owned fixture processes exited and their ports closed. The isolated checkout was removed. |
 
 Notification ordering is limited to one backend process. Cross-process ordering and durable replay after restart are outside PS-10. Lost commit acknowledgements and forced termination during publication were not verified. PostgreSQL transactions and filesystem cleanup are separate. Durable print recovery and purge retries remain open under their assigned issues.
+
+## Phase 06 acceptance
+
+**Phase 06 complete within the PS-12 scope. Independent acceptance: APPROVED.** The print route previously treated malformed or empty selections as all pages, clamped range endpoints, and coerced some invalid copy counts. The queue could also reuse settings from another job. The API now requires `pageRange` and `copies` explicitly. Use `"all"` for the entire document, or specify one-based pages and inclusive ranges. Subset endpoints must fit the actual PDF before a job is claimed. Duplicate and overlapping selections print each page once per copy in ascending document order. `copies` must be a JSON integer from 1 through 20. Invalid settings return HTTP 400. Queue print, retry, and preview each send their own settings. [Print request settings](../README.md#print-request-settings)
+
+| Verification | Result |
+|---|---|
+| Backend and syntax | The final `npm test` run exited `0` with 62 passed and zero failures, skips, or cancellations. The independent focused rerun passed all 11 tests. All 70 backend JavaScript syntax checks passed. The change from 63 to 62 tests reflects consolidation of six parser tests into five. Valid behavior and unrelated assertions remain covered. |
+| Disposable integration | Standard and authentication runs exited `0`. PostgreSQL recorded migrations 001 through 005 and authenticated Redis returned `PONG`. Two consecutive extended lifecycle runs passed all 14 groups each. The fake printer verified page identity, order, and exactly 20 submissions at the copy limit. Invalid settings produced zero submissions, extract writes, or print notifications, preserved the source and pending state, and allowed a corrected request. |
+| Frontend and independent browser review | ESLint, both TypeScript configurations, and the production build passed. With a matching worker served only by the fixture, headless Chrome verified inline rejection, actual browser page-count preference, Current Page and custom payloads, and isolation between print and retry actions. |
+
+Direct API callers must now send an explicit `pageRange` and an integer `copies` value. Omitting either option or sending a copy count as a string returns HTTP 400.
+
+**PS-17 remains open.** Isolated baseline and current stock builds both reproduced `Unknown action from worker: test`. The PDF.js API is version `6.3.289` and the stock worker is `6.4.299`. Matching-worker browser verification covered the print controls in the fixture. Stock-build PDF preview remains broken.
+
+An entirely missing HTTP body, invalid settings on an already `FAILED` job, and an injected extract-write failure still lack dedicated regression cases. Physical printer execution remains unverified. Integration submissions used a fake printer.

@@ -36,7 +36,7 @@ const getJobByIdController = async (req, res, next) => {
 const printJobController = async (req, res, next) => {
   try {
     const { jobId } = req.params;
-    const { printerName, copies = 1, pageRange = "all" } = req.body;
+    const { printerName, copies, pageRange } = req.body ?? {};
 
     if (!isValidUuid(jobId)) {
       throw new AppError("Invalid job ID format", 400);

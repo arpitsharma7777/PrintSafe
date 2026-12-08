@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import type { Job } from "../../../types";
+import type { PrintOptions } from "../api/jobs";
 import { JobRow } from "./JobRow";
 import { Table, TableBody, TableHeader, TableHead, TableRow } from "../../../components/ui/table";
 import { Card, CardContent } from "../../../components/ui/card";
@@ -7,7 +8,7 @@ import { FileQuestion } from "lucide-react";
 
 interface JobTableProps {
   jobs: Job[];
-  onPrint: (jobId: string, options?: { copies?: number; pageRange?: string }) => void;
+  onPrint: (jobId: string, options: PrintOptions) => void;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
   activePrintingId?: string | null;
@@ -115,7 +116,7 @@ export const JobTable: React.FC<JobTableProps> = ({
                 <JobRow
                   key={job.id}
                   job={job}
-                  onPrint={(jobId) => onPrint(jobId)}
+                  onPrint={onPrint}
                   onDelete={onDelete}
                   isActionLoading={isActionLoading}
                   isPrinting={activePrintingId === job.id}

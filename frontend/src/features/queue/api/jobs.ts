@@ -82,17 +82,20 @@ export const useJobHistory = (shopId: string | undefined, filters: HistoryFilter
   });
 };
 
-export interface PrintJobInput {
+export interface PrintOptions {
+  copies: number;
+  pageRange: string;
+}
+
+export interface PrintJobInput extends PrintOptions {
   jobId: string;
   printerName: string;
-  copies?: number;
-  pageRange?: string;
 }
 
 export const usePrintJob = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ jobId, printerName, copies = 1, pageRange = "all" }: PrintJobInput) => {
+    mutationFn: async ({ jobId, printerName, copies, pageRange }: PrintJobInput) => {
       const response = await apiClient.patch<ApiResponse<{ job: RawJob }>>(`/jobs/${jobId}/print`, {
         printerName,
         copies,

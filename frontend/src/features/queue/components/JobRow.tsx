@@ -1,5 +1,6 @@
 import React from "react";
 import type { Job } from "../../../types";
+import type { PrintOptions } from "../api/jobs";
 import { useUiStore } from "../../../store/uiStore";
 import { TableRow, TableCell } from "../../../components/ui/table";
 import { Button } from "../../../components/ui/button";
@@ -7,7 +8,7 @@ import { FileText, Printer, Trash2 } from "lucide-react";
 
 interface JobRowProps {
   job: Job;
-  onPrint: (jobId: string, options?: { copies?: number; pageRange?: string }) => void;
+  onPrint: (jobId: string, options: PrintOptions) => void;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
   isPrinting: boolean;

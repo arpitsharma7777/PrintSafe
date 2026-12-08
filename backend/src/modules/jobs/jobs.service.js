@@ -28,7 +28,9 @@ const {
   releasePrinterLock,
   printPdf,
 } = require("../printer/printer.service");
-const { countPdfPages, parsePageRange, extractPdfPages } = require("./pdfUtils");
+const {
+  countPdfPages, loadSourcePdf, parsePageRange, resolvePageNumbers, extractPdfPages,
+} = require("./pdfUtils");
 const { getJobFilePath } = require("./fileStorage");
 
 const validatePdfSignature = async (filePath) => {
@@ -116,16 +118,16 @@ const fileExists = async (filePath) => {
   }
 };
 
-const printJob = async (jobId, { printerName, copies = 1, pageRange = "all" } = {}) => {
+const printJob = async (jobId, { printerName, copies, pageRange } = {}) => {
   if (!printerName) {
     throw new AppError("Printer selection is required", 400);
   }
 
-  const copyCount = Number(copies) || 1;
-  if (!Number.isInteger(copyCount) || copyCount < 1 || copyCount > 20) {
+  if (!Number.isInteger(copies) || copies < 1 || copies > 20) {
     throw new AppError("Copies must be an integer between 1 and 20", 400);
   }
 
+  const selection = parsePageRange(pageRange);
   const existingJob = await findJobById(jobId);
   if (!existingJob) {
     throw new AppError("Job not found", 404);
@@ -155,6 +157,21 @@ const printJob = async (jobId, { printerName, copies = 1, pageRange = "all" } = 
   }
 
   const filePath = getJobFilePath(existingJob.session_id, existingJob.storage_key);
+  let sourcePdf;
+  let sourceError;
+  let pageNumbers;
+  if (selection.kind === "subset") {
+    let pageCount;
+    try {
+      sourcePdf = await loadSourcePdf(filePath);
+      pageCount = sourcePdf.getPageCount();
+    } catch (error) {
+      // Source failures still settle through the claimed print attempt.
+      sourceError = error;
+    }
+    if (!sourceError) pageNumbers = resolvePageNumbers(selection.intervals, pageCount);
+  }
+
   let tempExtractPath;
   let printingJob;
   acquirePrinterLock(printerName);
@@ -170,14 +187,15 @@ const printJob = async (jobId, { printerName, copies = 1, pageRange = "all" } = 
 
     if (!await fileExists(filePath)) throw new AppError("Source file is missing.", 410);
 
-    const pageNumbers = parsePageRange(pageRange, printingJob.page_count);
-    if (pageNumbers && pageNumbers.length > 0) {
+    if (sourceError) throw sourceError;
+    if (selection.kind === "subset") {
       tempExtractPath = path.join(path.dirname(filePath), `extract-${Date.now()}-${randomUUID()}.pdf`);
-      await extractPdfPages(filePath, tempExtractPath, pageNumbers);
+      await extractPdfPages(sourcePdf, tempExtractPath, pageNumbers);
     }
 
-    for (let i = 0; i < copyCount; i += 1) {
-      await printPdf(tempExtractPath || filePath, printerName);
+    const submissionPath = selection.kind === "all" ? filePath : tempExtractPath;
+    for (let i = 0; i < copies; i += 1) {
+      await printPdf(submissionPath, printerName);
     }
 
     const printedJob = await markPendingJobPrinted(jobId);

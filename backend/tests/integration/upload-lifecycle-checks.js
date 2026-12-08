@@ -6,6 +6,7 @@ const { randomUUID } = require("node:crypto");
 const { once } = require("node:events");
 const { setTimeout: pause } = require("node:timers/promises");
 const { Client } = require("pg");
+const { PDFDocument } = require("pdf-lib");
 const { identifyTempDirectory, loadFakePrinter, writeSyntheticPdf } = require("./fixtures");
 const { parsePublishedPort } = require("./run");
 
@@ -44,6 +45,7 @@ async function startFixture() {
   await verifyTarget();
   for (const name of ["TMP", "TEMP", "TMPDIR"]) process.env[name] = staging;
   process.env.JOB_RATE_LIMIT_MAX = "50";
+  process.env.SESSION_RATE_LIMIT_MAX = "50";
   const fake = loadFakePrinter();
   const driver = require("pdf-to-printer");
   let copyGate;
@@ -51,15 +53,42 @@ async function startFixture() {
   let inventoryGate;
   let commitGate;
   let failCreationNotification = false;
+  let failNextPrint = false;
+  let readGate;
+  let extractWrites = 0;
+  const printEvents = [];
+  const submissions = [];
   const copyFile = fs.copyFile;
   const print = driver.print;
   fs.copyFile = async (source, ...args) => {
     if (copyGate && path.dirname(source) === staging) await copyGate.enter();
     return copyFile(source, ...args);
   };
-  driver.print = async (...args) => {
+  const readFile = fs.readFile;
+  fs.readFile = async (file, ...args) => {
+    const contents = await readFile(file, ...args);
+    if (readGate && typeof file === "string" && file.startsWith(uploads + path.sep)) {
+      await readGate.enter();
+    }
+    return contents;
+  };
+  const writeFile = fs.writeFile;
+  fs.writeFile = async (file, ...args) => {
+    if (typeof file === "string" && file.startsWith(uploads + path.sep) &&
+        path.basename(file).startsWith("extract-")) {
+      extractWrites += 1;
+    }
+    return writeFile(file, ...args);
+  };
+  driver.print = async (file, options) => {
     if (printGate) await printGate.enter();
-    return print(...args);
+    const document = await PDFDocument.load(await readFile(file));
+    submissions.push(document.getPages().map(page => page.getWidth()));
+    if (failNextPrint) {
+      failNextPrint = false;
+      throw new Error("Synthetic printer failure");
+    }
+    return print(file, options);
   };
   const pool = fixtureSource("config/db.js");
   const query = pool.Client.prototype.query;
@@ -81,6 +110,14 @@ async function startFixture() {
     if (inventoryGate) await inventoryGate.enter();
     return getAvailablePrinters();
   };
+  const jobSocket = fixtureSource("socket/jobSocket.js");
+  for (const event of ["emitJobPrinting", "emitJobPrinted", "emitJobFailed", "emitJobDeleted"]) {
+    const emit = jobSocket[event];
+    jobSocket[event] = (job, ...args) => {
+      printEvents.push({ event, jobId: job.id });
+      return emit(job, ...args);
+    };
+  }
   const app = fixtureSource("app.js");
   const { initSocket, getIo, closeSocket } = fixtureSource("socket/socket.js");
   const { runSessionCleanup } = fixtureSource("modules/cleanup/cleanup.service.js");
@@ -96,6 +133,11 @@ async function startFixture() {
     "/__lifecycle/inventory-release": () => { inventoryGate.release(); inventoryGate = undefined; },
     "/__lifecycle/expiry": runSessionCleanup,
     "/__lifecycle/calls": () => fake.calls.length,
+    "/__lifecycle/print-evidence": () => ({ submissions, extractWrites, printEvents }),
+    "/__lifecycle/fail-print": () => { failNextPrint = true; },
+    "/__lifecycle/read-pause": () => { readGate = gate(); },
+    "/__lifecycle/read-entered": () => readGate?.entered,
+    "/__lifecycle/read-release": () => { readGate.release(); readGate = undefined; },
     "/__lifecycle/commit-pause": () => { commitGate = gate(); },
     "/__lifecycle/commit-entered": () => commitGate?.entered,
     "/__lifecycle/commit-release": () => { commitGate.release(); commitGate = undefined; },
@@ -131,6 +173,7 @@ async function startFixture() {
   process.once("SIGTERM", async () => {
     copyGate?.release();
     printGate?.release();
+    readGate?.release();
     inventoryGate?.release();
     commitGate?.release();
     server.closeAllConnections();
@@ -196,7 +239,8 @@ async function verifyLifecycle(base, db, pdf) {
   const json = (method, body) => ({ method, headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const createSession = async () => (await request("/api/sessions", 201, json("POST", { shopId: shop.id }))).data.session.id;
   const close = id => request("/api/sessions/" + id + "/close", 200, { method: "PATCH" });
-  const print = (id, status) => request("/api/jobs/" + id + "/print", status, json("PATCH", { printerName: fakePrinterName }));
+  const print = (id, status, settings = { copies: 1, pageRange: "all" }) =>
+    request("/api/jobs/" + id + "/print", status, json("PATCH", { printerName: fakePrinterName, ...settings }));
   const preview = (id, status) => request("/api/jobs/" + id + "/preview", status, { headers });
   const stageNames = () => fs.readdir(staging);
   const jobRows = async id => (await db.query("SELECT id, status, storage_key FROM jobs WHERE session_id = $1", [id])).rows;
@@ -424,6 +468,119 @@ async function verifyLifecycle(base, db, pdf) {
       } finally { socket.disconnect(); }
     });
 
+    const widths = [101, 202, 303, 404, 505];
+    const markedPdf = await PDFDocument.create();
+    for (const width of widths) markedPdf.addPage([width, 600]);
+    const markedBytes = Buffer.from(await markedPdf.save());
+
+    const printable = async () => {
+      const sessionId = await createSession();
+      const { data: { job } } = await upload(sessionId, 201, { bytes: markedBytes });
+      return { sessionId, job };
+    };
+    const sourcePath = (sessionId, job) => path.join(uploads, sessionId, path.basename(job.storage_key));
+    const evidence = () => control("print-evidence");
+    async function expectPrinted(sessionId, job, settings, expectedPages) {
+      const before = await evidence();
+      await print(job.id, 200, settings);
+      const after = await evidence();
+      assert.deepEqual(after.submissions.slice(before.submissions.length),
+        Array.from({ length: settings.copies }, () => expectedPages));
+      assert.equal(after.extractWrites - before.extractWrites, settings.pageRange === "all" ? 0 : 1);
+      assert.equal((await jobRows(sessionId))[0].status, "PRINTED");
+      assert.deepEqual(await files(sessionId), []);
+    }
+
+    await check("print-options-pages-order-and-copy-boundaries", async () => {
+      for (const [pageRange, copies, expectedPages] of [
+        ["all", 1, widths],
+        ["2", 1, [202]],
+        ["2-4", 1, [202, 303, 404]],
+        [" 5 , 2 - 3, 2, 3 - 4 ", 20, [202, 303, 404, 505]],
+      ]) {
+        const { sessionId, job } = await printable();
+        await expectPrinted(sessionId, job, { copies, pageRange }, expectedPages);
+      }
+    });
+
+    await check("print-options-reject-without-job-or-file-side-effects", async () => {
+      const { sessionId, job } = await printable();
+      const before = await evidence();
+      const invalidRanges = [undefined, null, "", " ", 1, false, ["1"], "All", "all,1", "a-b",
+        "1,,2", "1-2-3", "1e0", "0x1", "0", "-1", "3-1", "6", "1,2-6",
+        "1-9007199254740991", "9007199254740992"];
+      const invalidCopies = [undefined, null, "", " ", "2", "junk", true, false, [], {}, 0, -1, 1.5, 21];
+      for (const pageRange of invalidRanges) {
+        const body = await print(job.id, 400, { copies: 1, pageRange });
+        assert.match(body.message, /^pageRange/);
+      }
+      for (const copies of invalidCopies) {
+        const body = await print(job.id, 400, { copies, pageRange: "all" });
+        assert.match(body.message, /^Copies/);
+      }
+      assert.deepEqual(await evidence(), before);
+      assert.deepEqual((await jobRows(sessionId)).map(row => row.status), ["PENDING"]);
+      assert.deepEqual(await files(sessionId), [path.basename(job.storage_key)]);
+      assert.deepEqual(await fs.readFile(sourcePath(sessionId, job)), markedBytes);
+      await expectPrinted(sessionId, job, { copies: 1, pageRange: "1" }, [101]);
+    });
+
+    await check("print-options-actual-page-count", async () => {
+      for (const storedCount of [null, 0, 1, 100]) {
+        const { sessionId, job } = await printable();
+        await db.query("UPDATE jobs SET page_count = $1 WHERE id = $2", [storedCount, job.id]);
+        const before = await evidence();
+        assert.match((await print(job.id, 400, { copies: 1, pageRange: "5-6" })).message, /PDF page count \(5\)/);
+        assert.deepEqual(await evidence(), before);
+        assert.equal((await jobRows(sessionId))[0].status, "PENDING");
+        await expectPrinted(sessionId, job, { copies: 1, pageRange: "5" }, [505]);
+      }
+    });
+
+    await check("print-options-extraction-cleanup-after-printer-failure", async () => {
+      const { sessionId, job } = await printable();
+      const before = await evidence();
+      await control("fail-print");
+      await print(job.id, 500, { copies: 2, pageRange: "2-3" });
+      const after = await evidence();
+      assert.deepEqual(after.submissions.slice(before.submissions.length), [[202, 303]]);
+      assert.equal(after.extractWrites, before.extractWrites + 1);
+      assert.deepEqual(await files(sessionId), [path.basename(job.storage_key)]);
+      assert.equal((await jobRows(sessionId))[0].status, "FAILED");
+      await expectPrinted(sessionId, job, { copies: 1, pageRange: "3" }, [303]);
+    });
+
+    await check("print-options-source-errors-and-close-during-validation", async () => {
+      for (const closeSession of [false, true]) {
+        const { sessionId, job } = await printable();
+        const before = await evidence();
+        await control("read-pause");
+        const printing = print(job.id, 410, { copies: 1, pageRange: "2" });
+        printing.catch(() => {});
+        try {
+          await until(() => control("read-entered"));
+          if (closeSession) await close(sessionId);
+          else await fs.unlink(sourcePath(sessionId, job));
+        } finally { await control("read-release"); }
+        await printing;
+        assert.equal((await jobRows(sessionId))[0].status, closeSession ? "DELETED" : "FAILED");
+        const after = await evidence();
+        assert.deepEqual(after.submissions, before.submissions);
+        assert.equal(after.extractWrites, before.extractWrites);
+        assert.deepEqual(await files(sessionId), []);
+      }
+
+      const { sessionId, job } = await printable();
+      const before = await evidence();
+      await fs.writeFile(sourcePath(sessionId, job), "synthetic unreadable PDF");
+      await print(job.id, 500, { copies: 1, pageRange: "2" });
+      assert.equal((await jobRows(sessionId))[0].status, "FAILED");
+      const after = await evidence();
+      assert.deepEqual(after.submissions, before.submissions);
+      assert.equal(after.extractWrites, before.extractWrites);
+      assert.deepEqual(await files(sessionId), [path.basename(job.storage_key)]);
+    });
+
     await check("preview-and-print-eligibility", async () => {
       const expired = await createSession();
       const expiredJob = (await upload(expired, 201)).data.job.id;
@@ -512,7 +669,7 @@ async function main() {
       process.send({ action: "stop" });
       assert.equal((await stopped)[0].stopped, true);
     }
-    console.log("Upload lifecycle: admission, cleanup, publication and close ordering, expiry, preview, and fake print verified.");
+    console.log("Upload lifecycle: admission, cleanup, publication and close ordering, expiry, preview, strict print settings, page identity, copy counts, and fake print verified.");
   } finally { await db.end(); }
 }
 

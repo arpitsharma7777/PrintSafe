@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import { useUiStore } from "../../../store/uiStore";
 import type { Job } from "../../../types";
+import type { PrintOptions } from "../api/jobs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
 import { Button } from "../../../components/ui/button";
 import { ZoomIn, ZoomOut, Maximize2, Trash2 } from "lucide-react";
@@ -15,20 +16,33 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 
 interface PdfPreviewDialogProps {
   jobs: Job[];
-  onPrint: (jobId: string, options?: { copies?: number; pageRange?: string }) => void;
+  onPrint: (jobId: string, options: PrintOptions) => void;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
-  onPrintOptionsChange?: (options: { copies: number; pageRange: string }) => void;
+}
+
+function validateCustomRange(range: string, pageCount: number | null) {
+  if (!range.trim()) return "Enter a custom page range.";
+  for (const part of range.split(",")) {
+    const match = /^([0-9]+)(?:\s*-\s*([0-9]+))?$/.exec(part.trim());
+    if (!match) return "Use page numbers or ranges like 1-3,5.";
+    const start = Number(match[1]);
+    const end = match[2] === undefined ? start : Number(match[2]);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) {
+      return "Use positive page numbers and put the lower number first in each range.";
+    }
+    if (pageCount !== null && end > pageCount) return "Choose pages within the PDF page count (" + pageCount + ").";
+  }
+  return null;
 }
 
 const PreviewBody: React.FC<{
   job: Job;
-  onPrint: (jobId: string, options?: { copies?: number; pageRange?: string }) => void;
+  onPrint: (jobId: string, options: PrintOptions) => void;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
-  onPrintOptionsChange?: (options: { copies: number; pageRange: string }) => void;
   onClose: () => void;
-}> = ({ job, onPrint, onDelete, isActionLoading, onPrintOptionsChange, onClose }) => {
+}> = ({ job, onPrint, onDelete, isActionLoading, onClose }) => {
   const [copies, setCopies] = useState(1);
   const [pageRange, setPageRange] = useState("all");
   const [customRange, setCustomRange] = useState("");
@@ -36,7 +50,8 @@ const PreviewBody: React.FC<{
   const [pageNum, setPageNum] = useState(1);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [numPages, setNumPages] = useState<number>(1);
+  const [numPages, setNumPages] = useState<number | null>(null);
+  const [rangeError, setRangeError] = useState<string | null>(null);
 
   useEffect(() => {
     let revoked: string | null = null;
@@ -72,17 +87,22 @@ const PreviewBody: React.FC<{
   }, [job.id]);
 
   const fileSizeMb = (job.file_size / (1024 * 1024)).toFixed(1);
-  const pageCount = job.page_count ?? numPages ?? 1;
+  const pageCount = numPages ?? (job.page_count && job.page_count > 0 ? job.page_count : 1);
+  const currentPage = Math.min(pageNum, pageCount);
 
   const handlePrintConfirm = () => {
     let range = pageRange;
     if (pageRange === "custom") {
-      range = customRange.trim() || "all";
+      range = customRange;
+      const error = validateCustomRange(range, numPages);
+      if (error) {
+        setRangeError(error);
+        return;
+      }
     } else if (pageRange === "current") {
-      range = String(pageNum);
+      range = String(currentPage);
     }
 
-    onPrintOptionsChange?.({ copies, pageRange: range });
     onPrint(job.id, { copies, pageRange: range });
     onClose();
   };
@@ -154,7 +174,7 @@ const PreviewBody: React.FC<{
                   loading={<div className="text-xs text-slate-400 py-10">Loading PDF...</div>}
                 >
                   <Page
-                    pageNumber={Math.min(pageNum, numPages)}
+                    pageNumber={currentPage}
                     scale={scale}
                     width={360}
                   />
@@ -174,7 +194,7 @@ const PreviewBody: React.FC<{
                 Prev
               </button>
               <span className="font-mono">
-                {pageNum} / {pageCount}
+                {currentPage} / {pageCount}
               </span>
               <button
                 type="button"
@@ -225,20 +245,34 @@ const PreviewBody: React.FC<{
               </label>
               <select
                 value={pageRange}
-                onChange={(e) => setPageRange(e.target.value)}
+                onChange={(e) => {
+                  setPageRange(e.target.value);
+                  setRangeError(null);
+                }}
                 className="w-full h-8 px-2 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-semibold bg-transparent outline-none cursor-pointer"
               >
                 <option value="all">All Pages ({pageCount})</option>
-                <option value="current">Current Page ({pageNum})</option>
+                <option value="current">Current Page ({currentPage})</option>
                 <option value="custom">Custom Range</option>
               </select>
               {pageRange === "custom" && (
                 <input
                   value={customRange}
-                  onChange={(e) => setCustomRange(e.target.value)}
+                  onChange={(e) => {
+                    setCustomRange(e.target.value);
+                    setRangeError(null);
+                  }}
+                  aria-label="Custom page range"
+                  aria-invalid={!!rangeError}
+                  aria-describedby={rangeError ? "custom-page-range-error" : undefined}
                   placeholder="e.g. 1-3,5"
                   className="w-full h-8 px-2 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-mono bg-transparent outline-none"
                 />
+              )}
+              {rangeError && (
+                <p id="custom-page-range-error" role="alert" className="text-xs text-red-700 dark:text-red-400">
+                  {rangeError}
+                </p>
               )}
             </div>
 
@@ -295,7 +329,6 @@ export const PdfPreviewDialog: React.FC<PdfPreviewDialogProps> = ({
   onPrint,
   onDelete,
   isActionLoading,
-  onPrintOptionsChange,
 }) => {
   const activePreviewJobId = useUiStore((state) => state.activePreviewJobId);
   const setActivePreviewJobId = useUiStore((state) => state.setActivePreviewJobId);
@@ -313,7 +346,6 @@ export const PdfPreviewDialog: React.FC<PdfPreviewDialogProps> = ({
           onPrint={onPrint}
           onDelete={onDelete}
           isActionLoading={isActionLoading}
-          onPrintOptionsChange={onPrintOptionsChange}
           onClose={() => setActivePreviewJobId(null)}
         />
       </DialogContent>

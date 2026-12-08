@@ -77,12 +77,18 @@ From the repository root, run `node backend/tests/integration/run.js --auth` to 
 - `GET /api/jobs/:jobId` — public job status
 - `GET /api/jobs/:jobId/preview` — operator PDF preview
 - `GET /api/jobs/history` — operator history with filters/pagination
-- `PATCH /api/jobs/:jobId/print` — print with `printerName`, `copies` (1–20), `pageRange`
+- `PATCH /api/jobs/:jobId/print` — print with required `printerName`, `copies`, and `pageRange`
 - `PATCH /api/jobs/:jobId/delete` — soft-delete + purge file
 - `PATCH /api/sessions/:sessionId/close` — close session + purge jobs/files
 - `GET/PATCH /api/shops/:shopSlug/profile`, `PATCH /api/shops/:shopSlug/settings`
 - `GET /api/shops/:shopSlug/qr` — QR PNG
 - Socket rooms: `shop:{shopId}` with events `job:created|printing|printed|deleted|failed`
+
+### Print request settings
+
+Send all three fields, for example `{"printerName":"Office printer","copies":1,"pageRange":"1-3,5"}`. Use the exact string `"all"` to select the entire PDF. A subset can contain one-based numbers, inclusive ranges, and comma-separated combinations. Spaces around numbers and separators are allowed. Duplicate and overlapping selections print each page once per copy in ascending document order.
+
+`copies` must be a JSON integer from 1 through 20. Missing settings, empty selections, malformed or reversed ranges, and pages beyond the actual PDF page count return HTTP 400. Direct API callers must send both options explicitly and use a number for copies.
 
 ## Security Notes
 

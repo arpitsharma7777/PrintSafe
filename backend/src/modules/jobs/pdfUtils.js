@@ -1,6 +1,10 @@
 const fs = require("fs/promises");
 const { PDFDocument } = require("pdf-lib");
 const logger = require("../../utils/logger");
+const AppError = require("../../utils/AppError");
+
+const loadSourcePdf = async (filePath) =>
+  PDFDocument.load(await fs.readFile(filePath), { ignoreEncryption: true });
 
 /**
  * Counts pages in a PDF file.
@@ -10,8 +14,7 @@ const logger = require("../../utils/logger");
  */
 const countPdfPages = async (filePath) => {
   try {
-    const buffer = await fs.readFile(filePath);
-    const pdfDoc = await PDFDocument.load(buffer, { ignoreEncryption: true });
+    const pdfDoc = await loadSourcePdf(filePath);
     return pdfDoc.getPageCount();
   } catch (error) {
     logger.warn(error, "Failed to count PDF pages", { filePath });
@@ -19,56 +22,49 @@ const countPdfPages = async (filePath) => {
   }
 };
 
-/**
- * Parses a page range string like "all", "3", or "1-3,5".
- * Returns null when invalid for the given page count.
- * @param {string} rangeInput
- * @param {number|null} pageCount
- * @returns {number[]|null} sorted unique 1-based page numbers
- */
-const parsePageRange = (rangeInput, pageCount) => {
-  if (!rangeInput || rangeInput === "all") {
-    return null; // means full document
+const parsePageRange = (rangeInput) => {
+  if (rangeInput === "all") return { kind: "all" };
+  if (typeof rangeInput !== "string" || !rangeInput.trim()) {
+    throw new AppError('pageRange is required. Use "all" or a selection like "1-3,5".', 400);
   }
 
-  const maxPage = pageCount && pageCount > 0 ? pageCount : Number.MAX_SAFE_INTEGER;
-  const pages = new Set();
-  const parts = String(rangeInput).split(",").map((p) => p.trim()).filter(Boolean);
+  const intervals = rangeInput.split(",").map((part) => {
+    const match = /^([0-9]+)(?:\s*-\s*([0-9]+))?$/.exec(part.trim());
+    if (!match) {
+      throw new AppError('pageRange must use page numbers or ranges like "1-3,5".', 400);
+    }
+    const start = Number(match[1]);
+    const end = match[2] === undefined ? start : Number(match[2]);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) {
+      throw new AppError("pageRange must use positive, safe page numbers in ascending ranges.", 400);
+    }
+    return { start, end };
+  });
+  return { kind: "subset", intervals };
+};
 
-  if (parts.length === 0) return null;
+const resolvePageNumbers = (intervals, pageCount) => {
+  if (intervals.some(({ end }) => end > pageCount)) {
+    throw new AppError("pageRange must stay within the PDF page count (" + pageCount + ").", 400);
+  }
 
-  for (const part of parts) {
-    if (part.includes("-")) {
-      const [startStr, endStr] = part.split("-");
-      const start = Number(startStr);
-      const end = Number(endStr);
-      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) {
-        return null;
-      }
-      if (start > maxPage) return null;
-      for (let i = start; i <= Math.min(end, maxPage); i += 1) {
-        pages.add(i);
-      }
-    } else {
-      const page = Number(part);
-      if (!Number.isInteger(page) || page < 1 || page > maxPage) return null;
-      pages.add(page);
+  const pages = [];
+  for (const { start, end } of intervals.slice().sort((a, b) => a.start - b.start)) {
+    const nextPage = pages.length ? pages[pages.length - 1] + 1 : 1;
+    for (let page = Math.max(start, nextPage); page <= end; page += 1) {
+      pages.push(page);
     }
   }
-
-  if (pages.size === 0) return null;
-  return Array.from(pages).sort((a, b) => a - b);
+  return pages;
 };
 
 /**
  * Extracts selected pages from a source PDF into a temporary PDF file.
- * @param {string} sourcePath
+ * @param {PDFDocument} sourceDoc
  * @param {string} targetPath
  * @param {number[]} pageNumbers 1-based page numbers
  */
-const extractPdfPages = async (sourcePath, targetPath, pageNumbers) => {
-  const sourceBuffer = await fs.readFile(sourcePath);
-  const sourceDoc = await PDFDocument.load(sourceBuffer, { ignoreEncryption: true });
+const extractPdfPages = async (sourceDoc, targetPath, pageNumbers) => {
   const targetDoc = await PDFDocument.create();
 
   for (const pageNumber of pageNumbers) {
@@ -82,6 +78,8 @@ const extractPdfPages = async (sourcePath, targetPath, pageNumbers) => {
 
 module.exports = {
   countPdfPages,
+  loadSourcePdf,
   parsePageRange,
+  resolvePageNumbers,
   extractPdfPages,
 };

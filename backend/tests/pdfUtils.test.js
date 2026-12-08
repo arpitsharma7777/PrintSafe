@@ -1,35 +1,40 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { parsePageRange } = require("../src/modules/jobs/pdfUtils");
+const { parsePageRange, resolvePageNumbers } = require("../src/modules/jobs/pdfUtils");
 const { isValidUuid, isPdfMimeType, isPositiveInteger } = require("../src/utils/validators");
 
-test("parsePageRange: all/empty returns null (full document)", () => {
-  assert.equal(parsePageRange("all", 5), null);
-  assert.equal(parsePageRange("", 5), null);
-  assert.equal(parsePageRange(undefined, 5), null);
+const select = (input, pageCount) => resolvePageNumbers(parsePageRange(input).intervals, pageCount);
+const rangeError = { statusCode: 400, message: /^pageRange/ };
+
+test("only the explicit all token selects the entire document", () => {
+  assert.deepEqual(parsePageRange("all"), { kind: "all" });
+  for (const input of [undefined, null, "", " ", "All", " all ", false, 1, [1]]) {
+    assert.throws(() => parsePageRange(input), rangeError);
+  }
 });
 
-test("parsePageRange: single page", () => {
-  assert.deepEqual(parsePageRange("3", 5), [3]);
+test("selects one-based pages, inclusive ranges, and spaced combinations", () => {
+  assert.deepEqual(select("3", 5), [3]);
+  assert.deepEqual(select("2-4", 5), [2, 3, 4]);
+  assert.deepEqual(select(" 1 - 3 ,  5 ", 5), [1, 2, 3, 5]);
 });
 
-test("parsePageRange: range and list", () => {
-  assert.deepEqual(parsePageRange("1-3,5", 10), [1, 2, 3, 5]);
+test("deduplicates overlapping and repeated pages in document order", () => {
+  assert.deepEqual(select("5,3-4,1-3,5,1", 5), [1, 2, 3, 4, 5]);
 });
 
-test("parsePageRange: clamps to page count", () => {
-  assert.deepEqual(parsePageRange("1-99", 3), [1, 2, 3]);
+test("rejects malformed, reversed, and unsafe segments", () => {
+  for (const input of ["a-b", "1-2-3", "1,,2", ",1", "1,", "1.0", "1e0", "0x2",
+    "1-all", "all,1", "0", "-1", "0-1", "3-1", "9007199254740992"]) {
+    assert.throws(() => parsePageRange(input), rangeError);
+  }
 });
 
-test("parsePageRange: invalid returns null", () => {
-  assert.equal(parsePageRange("0", 5), null);
-  assert.equal(parsePageRange("a-b", 5), null);
-  assert.equal(parsePageRange("6", 5), null);
-  assert.equal(parsePageRange("3-1", 5), null);
-});
-
-test("parsePageRange: unknown page count allows large ranges", () => {
-  assert.deepEqual(parsePageRange("1-3", null), [1, 2, 3]);
+test("rejects out-of-bounds endpoints before expanding any interval", () => {
+  for (const input of ["6", "1-6", "2,6", "1-9007199254740991"]) {
+    assert.throws(() => select(input, 5), rangeError);
+  }
+  assert.throws(() => select("1", 0), rangeError);
 });
 
 test("isValidUuid accepts valid uuids", () => {
