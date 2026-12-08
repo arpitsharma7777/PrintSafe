@@ -112,3 +112,21 @@ Use the snapshots `printsafe-batch3-print-before-wdHL6w`, `printsafe-batch3-boun
 - A controlled local instance ran the real lifecycle on port 5099 against the running development PostgreSQL and Redis. `/api/health` returned HTTP 200 with database `UP` (28 ms) and Redis `UP` (3 ms). Shutdown returned exit `0`, the port closed, and the cleanup controller was present. The probe stubbed `exit` so the parent process could observe the result.
 - Windows signal delivery remains unverified. Node on Windows terminates the process on `SIGINT`/`SIGTERM` instead of delivering the graceful path, so the POSIX graceful signal behavior still needs a POSIX host. Handler wiring is covered by the lifecycle tests.
 - No print attempt was created and no print job was submitted. No database reset, volume removal, or other destructive operation was performed.
+
+### PS-25 integration and release coverage
+
+- Added `scripts/verify.js` as the shared release gate. It checks documentation links, backend JavaScript syntax, the backend test suite, and frontend lint, TypeScript, and the production build. `--integration` appends two consecutive disposable upload-lifecycle passes.
+- Added `backend` script `test:syntax`, `backend/scripts/checkSyntax.js`, and `frontend` scripts `typecheck` and `verify`. The README documents both gate forms.
+- The first integration attempt failed at the lifecycle step because the gate used a Windows shell for the `node` executable path (`C:\Program` was not recognized). The gate now shells only the `npm` commands and spawns `node` directly. This was a gate-script defect, not an application failure.
+- The credential-log fixture still failed intermittently under the parallel suite at its 8-second deadline. Direct measurement showed that loading the app, dominated by the Redis client, took 4.6–6.3 seconds on this Windows host, leaving almost no margin. The fixture's bounded safety deadline is now 20 seconds with an explanatory comment. The focused file passed 2/2 in 12.092 seconds, and the full suite passed 99/99 in 42.715 seconds.
+- Final gate `node scripts/verify.js --integration` exited 0 in 223.2 seconds. It verified 9 documentation files with valid relative links, 93 JavaScript files with valid syntax, 99/99 backend tests, and frontend lint, typecheck, and build. Two consecutive disposable lifecycle passes each reported 31/31 groups, exit code 0, including tenant boundaries, upload and preview eligibility, durable print-attempt ownership, restart recovery, and purge settlement. Each pass cleaned its disposable Docker project and temporary directory.
+- The gate used generated credentials, disposable PostgreSQL and Redis, a synthetic PDF, and the fake printer. No physical print job was submitted.
+- Dependency gates: backend production audit found 0 vulnerabilities; the backend full audit and both frontend audits reported 3 high entries, all tracing to the same upstream `ws` advisory (GHSA-37g9-w4hg-h9qr) through `engine.io-client`. The suggested forced fix downgrades `socket.io-client` and is breaking, so no override was applied. PS-08 and PS-09 remain PARTIAL.
+
+### PS-27 documentation and configuration drift
+
+- Replaced the default Vite template `frontend/README.md` with project-specific setup, environment, script, structure, and verification documentation.
+- Updated the root README status line and added the release-verification workflow. The historical `AUDIT_BASELINE.md` now states that it is a pre-hardening snapshot and points to the current tracker, progress, and verification records.
+- Added `SHOP_PRINTER_ALLOWLIST` (with a safe `{}` default) and `LOG_LEVEL` to `backend/.env.example`. Removed the unused `VITE_APP_URL` from `frontend/.env.example`; no frontend source consumes it.
+- Added `scripts/checkDocs.js`, which verifies relative Markdown links across the root and `docs` documents and runs first in the release gate. All 9 documents passed.
+- Browser UI checks remain waived by the owner, Windows graceful signal delivery remains unverified, and physical printing remains unverified.

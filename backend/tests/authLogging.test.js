@@ -10,7 +10,10 @@ const phases = new Set([
   "logout-complete", "me-complete", "server-closed",
 ]);
 
-function runFixture(script, args, env, { executable = process.execPath, timeout = 8000 } = {}) {
+// The fixture loads the full app, including the Redis client, which takes
+// several seconds on Windows. Keep a bounded safety deadline that does not
+// fail merely because the parallel suite is loading other test files.
+function runFixture(script, args, env, { executable = process.execPath, timeout = 20000 } = {}) {
   return new Promise(resolve => {
     const started = performance.now();
     const child = spawn(executable, ["-e", script, ...args], {

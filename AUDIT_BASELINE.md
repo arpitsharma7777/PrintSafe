@@ -1,5 +1,7 @@
 # PrintSafe Audit Baseline
 
+> **Historical snapshot (2026-10-05).** This document preserves the pre-hardening starting point. It is not current status. The `12/12` result and the P0/P1 findings below describe the baseline, not the current branch. See [the issue tracker](docs/audit-issue-tracker.md), [progress](docs/audit-progress.md), and [verification record](docs/audit-verification.md) for current findings and evidence.
+
 **Date:** 2026-10-05  
 **Branch:** `feature/beta-hardening-p0`  
 **Purpose:** Preserve verified working state and record audit findings before hardening work.

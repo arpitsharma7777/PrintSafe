@@ -6,6 +6,7 @@
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
     "test": "node --test \"tests/**/*.test.js\"",
+    "test:syntax": "node scripts/checkSyntax.js",
     "db:test": "node src/config/testDbConnection.js",
     "db:migrate": "node db/migrate.js",
     "db:seed": "node db/seed.js",

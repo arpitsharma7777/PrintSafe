@@ -8,7 +8,7 @@ A Secure, Real-Time Print Transfer System with Automatic Data Deletion
 - Frontend dashboard complete (Queue, History, Settings)
 - PDF preview + print options (copies, page range) complete
 - Session lifecycle with tracked document removal
-- Unit tests for PDF utils + validators complete
+- Backend unit and disposable integration checks; frontend lint, typecheck, and build gates
 - Deployment: pending (out of scope)
 
 ## Architecture
@@ -60,6 +60,22 @@ npm test
 ```
 
 From the repository root, run `node backend/tests/integration/run.js --auth` to verify startup, authentication, and seeding using the disposable PostgreSQL and Redis services. See the [Phase 00 integration setup](docs/phase-00-baseline.md#disposable-integration-checks).
+
+### 4. Release verification
+
+Run the shared release gate from the repository root:
+
+```bash
+node scripts/verify.js
+```
+
+It checks backend JavaScript syntax, the backend test suite, and frontend lint, TypeScript, and the production build. Add `--integration` to append two consecutive disposable upload-lifecycle passes:
+
+```bash
+node scripts/verify.js --integration
+```
+
+The integration passes require a local Docker Engine and Compose with the cached `postgres:17` and `redis:7.4` images. They use generated credentials, a fake printer, and a synthetic PDF, and they never submit a physical print job. See the [audit verification record](docs/audit-verification.md) for the current gate outcomes and known limits.
 
 ## Key Routes
 
