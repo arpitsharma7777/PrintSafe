@@ -17,6 +17,10 @@ const connectRedis = async () => {
     ...(env.nodeEnv === "production" && { commandOptions: { timeout: 2000 }, commandsQueueMaxLength: 256 }),
     socket: {
       connectTimeout: 2000,
+      ...(process.env.PRINTSAFE_CLOUD_PROFILE === "synthetic" && {
+        tls: new URL(env.redisUrl).protocol === "rediss:",
+        rejectUnauthorized: true,
+      }),
       reconnectStrategy: (retries) => {
         if (env.nodeEnv === "production") return Math.min(250 * (1 + retries), 5000);
         // If we haven't connected successfully once, fail fast on startup connection
@@ -95,8 +99,10 @@ const isRedisActive = () => {
  */
 const disconnectRedis = async () => {
   if (client) {
+    const wasConnected = isConnected;
+    isConnected = false;
     try {
-      if (isConnected) {
+      if (wasConnected) {
         await client.quit();
         logger.info("Redis client disconnected gracefully.");
       } else {
@@ -125,7 +131,9 @@ const checkRedisHealth = async () => {
       timeoutId = setTimeout(() => reject(new Error("Redis ping timeout")), 2000);
     });
 
-    await Promise.race([client.ping(), timeoutPromise]);
+    const check = process.env.PRINTSAFE_CLOUD_PROFILE === "synthetic"
+      ? client.sendCommand(["EVAL", "return 1", "0"]) : client.ping();
+    await Promise.race([check, timeoutPromise]);
     
     const latency = Date.now() - start;
     return { status: "UP", latencyMs: latency };

@@ -14,6 +14,8 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       withCredentials: true,
       reconnectionAttempts: 10,
       reconnectionDelay: 1000,
+      reconnectionDelayMax: 10000,
+      randomizationFactor: 0.5,
       auth: session ? { operator: true } : {},
     });
   }, [session]);
@@ -28,7 +30,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const handleConnectError = (err: Error) => {
       // Auth failures surface as disconnect; keep UI in offline state.
       console.warn("Socket connection error:", err.message);
-      setStatus("disconnected");
+      setStatus(socket.active ? "reconnecting" : "disconnected");
     };
 
     socket.on("connect", handleConnect);

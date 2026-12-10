@@ -3,6 +3,7 @@ const { runPurgeBatch } = require("./purge.service");
 const { reconcileOrphanFiles } = require("./reconciliation.service");
 const logger = require("../../utils/logger");
 const { isDatabaseUnavailable } = require("../../config/databaseAvailability");
+const cloud = require("../../config/storage").storageConfig().driver === "s3";
 
 let isRunning = false;
 let runningTick = null;
@@ -39,7 +40,8 @@ async function runExpirySweep() {
 let purgeDatabaseUnavailable = false;
 async function runFileMaintenance() {
   let unavailable = false;
-  for (const operation of [runPurgeBatch, reconcileOrphanFiles]) {
+  const operations = cloud ? [require("./objectMaintenance").reconcile] : [runPurgeBatch, reconcileOrphanFiles];
+  for (const operation of operations) {
     try {
       await operation();
     } catch (error) {
@@ -100,6 +102,7 @@ const startCleanupWorker = (intervalMs = 60000) => {
   logger.info({ intervalMs }, "Initialized background cleanup worker");
 
   intervalHandle = setInterval(runTick, intervalMs);
+  if (cloud) void runTick();
   if (intervalHandle && typeof intervalHandle.unref === "function") intervalHandle.unref();
   return controller;
 };

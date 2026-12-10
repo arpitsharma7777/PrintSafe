@@ -89,11 +89,13 @@ const getJobPreviewController = async (req, res, next) => {
       throw new AppError("Invalid job ID format", 400);
     }
 
-    const { job, filePath } = await getJobPreviewPath(jobId);
+    const { job, filePath, objectDocument } = await getJobPreviewPath(jobId);
     const disposition = inlinePdfDisposition(job.original_filename);
     let handle;
     try {
-      handle = await openPreview(filePath);
+      handle = objectDocument
+        ? await require("./objectDocuments").openPreview(job, req.operator.shop_id)
+        : await openPreview(filePath);
     } catch (error) {
       if (error.code === "ENOENT") throw new AppError("Preview file is no longer available", 410);
       throw error;

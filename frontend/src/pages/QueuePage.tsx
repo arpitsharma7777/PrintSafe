@@ -35,7 +35,7 @@ const PdfPreviewDialog = lazy(() => import("../features/queue/components/PdfPrev
 export const QueuePage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { status } = useSocket();
+  const { status, socket } = useSocket();
   const previewJobId = useUiStore(state => state.activePreviewJobId);
 
   const operator = useAuthStore((s) => s.session?.operator);
@@ -104,7 +104,7 @@ export const QueuePage: React.FC = () => {
       dot: "bg-emerald-500 animate-pulse",
     },
     reconnecting: {
-      text: "Reconnecting...",
+      text: "Service waking or reconnecting…",
       color: "bg-amber-50 text-amber-700 border-amber-250 animate-pulse dark:bg-amber-950/20 dark:text-amber-400 dark:border-amber-900/30",
       dot: "bg-amber-500 animate-ping",
     },
@@ -253,6 +253,9 @@ export const QueuePage: React.FC = () => {
                 <span className={`h-1.5 w-1.5 rounded-full ${connection.dot}`} />
                 {connection.text}
               </span>
+              {status === "disconnected" && (
+                <button type="button" className="text-xs underline" onClick={() => socket?.connect()}>Retry connection</button>
+              )}
             </div>
 
             <div className="flex min-w-0 items-center gap-2 sm:pl-4 sm:border-l">

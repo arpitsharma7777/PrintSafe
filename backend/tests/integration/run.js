@@ -51,7 +51,10 @@ function execute(file, args, options, operation, timeout = 90_000) {
       clearTimeout(timer);
       if (!failure && code === 0) return resolve(stdout.trim());
       const outcome = signal ? `OS signal ${signal}` : `exit ${code}`;
-      reject(new CommandFailure(`${operation} failed (${failure || outcome})`));
+      const diagnostic = operation === "Synthetic cloud verification"
+        ? stdout.match(/^Cloud check: [a-z ]{1,60} \([A-Z0-9_]{1,40}\)(?: HTTP \d{3} expected \d{3})? line \d{1,4}(?: source [\w.-]+:\d{1,6})?\r?$/m)?.[0]
+        : undefined;
+      reject(new CommandFailure(`${operation} failed (${failure || outcome})${diagnostic ? ". " + diagnostic : ""}`));
     });
   });
 }
@@ -167,7 +170,7 @@ async function reportStartupHealth(docker, { project, owner }, log) {
   }
 }
 
-async function runIntegration(signal, { source = process.env, exec = execute, log = console.log, auth = false, uploadLifecycle = false, registration = false } = {}) {
+async function runIntegration(signal, { source = process.env, exec = execute, log = console.log, auth = false, uploadLifecycle = false, registration = false, cloud = false } = {}) {
   const { context, endpoint, env, docker } = await selectDocker(source, exec);
   signal.throwIfAborted();
   const workspace = await createTempDirectory();
@@ -248,6 +251,25 @@ async function runIntegration(signal, { source = process.env, exec = execute, lo
     const redis = { REDIS_URL: `redis://:${redisPassword}@127.0.0.1:${redisPort}` };
     log(await stage(checkScript, ["redis"], redis, "Redis authenticated PING"));
     signal.throwIfAborted();
+    if (cloud) {
+      const openssl = process.platform === "win32"
+        ? path.join(source.ProgramFiles || "C:\\Program Files", "Git", "usr", "bin", "openssl.exe")
+        : "openssl";
+      await exec(openssl, ["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-days", "1", "-nodes",
+        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+        "-keyout", "fixture-key.pem", "-out", "fixture-ca.pem"],
+      { cwd: directory, env: childEnvironment(source) }, "Generate disposable object endpoint TLS", 15_000);
+      signal.throwIfAborted();
+      log(await exec(process.execPath, [path.join(__dirname, "cloud-checks.js")], {
+        cwd: directory,
+        env: {
+          ...childEnvironment(source), NODE_ENV: "test", ...pg, ...redis,
+          NODE_EXTRA_CA_CERTS: path.join(directory, "fixture-ca.pem"),
+          JWT_SECRET: randomBytes(32).toString("hex"),
+        },
+      }, "Synthetic cloud verification", 90_000));
+      signal.throwIfAborted();
+    }
     if (auth || uploadLifecycle || registration) {
       const jwt = { JWT_SECRET: randomBytes(32).toString("hex"), JWT_EXPIRES_IN: "2m" };
       const stageName = registration ? "registration-checks.js" : uploadLifecycle ? "upload-lifecycle-checks.js" : "auth-checks.js";
@@ -305,8 +327,9 @@ if (require.main === module) {
     if (args.length === 0) return runIntegration(signal);
     if (args.length === 1 && args[0] === "--auth") return runIntegration(signal, { auth: true });
     if (args.length === 1 && args[0] === "--registration") return runIntegration(signal, { registration: true });
+    if (args.length === 1 && args[0] === "--cloud") return runIntegration(signal, { cloud: true });
     if (args.length === 1 && args[0] === "--upload-lifecycle") return runIntegration(signal, { uploadLifecycle: true });
-    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --registration | --upload-lifecycle | --recover <absolute-recovery-directory>]");
+    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --registration | --upload-lifecycle | --cloud | --recover <absolute-recovery-directory>]");
     signal.throwIfAborted();
     await recover(args[1]);
     signal.throwIfAborted();

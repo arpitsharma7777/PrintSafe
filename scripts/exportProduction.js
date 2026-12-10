@@ -5,7 +5,7 @@ const { execFileSync } = require("node:child_process");
 const root = fs.realpathSync(path.join(__dirname, ".."));
 const git = (...args) => execFileSync("git", args, { cwd: root, maxBuffer: 32 * 1024 * 1024 });
 const fixedPaths = new Set([
-  "LICENSE", "render.yaml", "scripts/checkDocs.js", "scripts/verify.js", "scripts/trimRenderBuild.js",
+  "LICENSE", "render.yaml", "render.free.yaml", "scripts/checkDocs.js", "scripts/verify.js", "scripts/trimRenderBuild.js",
   "backend/package.json", "backend/package-lock.json", "frontend/package.json", "frontend/package-lock.json",
   "frontend/components.json", "frontend/index.html", "frontend/eslint.config.js", "frontend/postcss.config.js",
   "frontend/tailwind.config.js", "frontend/tsconfig.app.json", "frontend/tsconfig.node.json",

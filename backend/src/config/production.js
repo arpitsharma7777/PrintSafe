@@ -25,6 +25,12 @@ function validateProduction(settings) {
     (process.platform === "win32" && settings.PRINT_EXECUTION_MODE === "windows-local"));
   requireSetting("SHOP_REGISTRATION_MODE", ["invite", "disabled"].includes(settings.SHOP_REGISTRATION_MODE));
   requireSetting("SEED_DEMO_OPERATOR", settings.SEED_DEMO_OPERATOR !== "true");
+  if (require("./storage").storageConfig(settings).driver === "s3") {
+    requireSetting("DATABASE_TLS_REQUIRED", settings.DATABASE_TLS_REQUIRED === "true");
+    requireSetting("NODE_TLS_REJECT_UNAUTHORIZED", settings.NODE_TLS_REJECT_UNAUTHORIZED !== "0");
+    const redis = new URL(settings.REDIS_URL);
+    requireSetting("REDIS_URL", redis.protocol === "rediss:" && Boolean(redis.password));
+  }
 }
 
 const path = require("node:path");

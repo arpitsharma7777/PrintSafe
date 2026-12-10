@@ -13,6 +13,10 @@ const { handoffArtifact } = require("../modules/cleanup/purge.service");
 const logger = require("../utils/logger");
 
 const { MAX_PDF_BYTES } = require("../modules/jobs/pdfProcessing");
+const { storageConfig } = require("../config/storage");
+const storageProfile = storageConfig();
+const cloud = storageProfile.driver === "s3";
+const cloudScratch = require("../modules/jobs/cloudScratch");
 
 const sanitizeFilename = (filename) => {
   const baseName = path.basename(filename);
@@ -29,6 +33,12 @@ const sanitizeFilename = (filename) => {
 
 const discardStagedUpload = async (file) => {
   if (!file?.path) return;
+  if (cloud) {
+    try { await cloudScratch.release(file.path); } catch {
+      logger.error("Cloud scratch cleanup failed. Upload admission remains closed.");
+    }
+    return;
+  }
   if (path.relative(STAGING_ROOT, path.dirname(file.path)) !== "") {
     logger.error("Staged upload path could not be verified. Preserving it for review.");
     return;
@@ -45,11 +55,12 @@ const stageUpload = async (req, file) => {
   const session = await getEligibleSession(sessionId);
   if (req.aborted || file.stream.destroyed) throw new AppError("Upload was interrupted", 400);
 
-  const stagingPath = await newUploadStagingPath();
-  const handle = await fs.open(stagingPath, "wx", 0o600);
-  const stream = handle.createWriteStream();
+  const stagingPath = cloud ? await cloudScratch.allocate() : await newUploadStagingPath();
   try {
-    await pipeline(file.stream, stream);
+    const handle = await fs.open(stagingPath, "wx", 0o600);
+    const stream = handle.createWriteStream();
+    if (cloud) await pipeline(file.stream, stream, { signal: AbortSignal.timeout(15000) });
+    else await pipeline(file.stream, stream);
     if (req.aborted) throw new AppError("Upload was interrupted", 400);
     return {
       sessionId: session.id,
@@ -94,8 +105,13 @@ const uploadPdf = multer({
 
 let activeUploads = 0;
 const handlePdfUpload = (req, res, next) => {
+  if (cloud && !storageProfile.admissionsEnabled) {
+    return next(new AppError("Synthetic document uploads are paused.", 503));
+  }
   if (process.env.NODE_ENV === "production") {
-    if (activeUploads >= 4) return next(new AppError("Document uploads are busy. Try again shortly.", 503));
+    if (activeUploads >= (storageProfile.maxConcurrentUploads ?? 4)) {
+      return next(new AppError("Document uploads are busy. Try again shortly.", 503));
+    }
     activeUploads++;
     const release = () => {
       res.off("finish", release);
@@ -112,7 +128,7 @@ const handlePdfUpload = (req, res, next) => {
 
     if (error instanceof multer.MulterError) {
       if (error.code === "LIMIT_FILE_SIZE") {
-        return next(new AppError("File too large. Maximum PDF size is 10 MB.", 400));
+        return next(new AppError(`File too large. Maximum PDF size is ${Math.floor(MAX_PDF_BYTES / 1024)} KiB.`, 400));
       }
 
       if (error.code === "LIMIT_FILE_COUNT") {
