@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: printsafe-synthetic
+    name: printsafe
     runtime: node
     plan: free
     numInstances: 1
