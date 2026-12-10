@@ -37,14 +37,15 @@ function exportProduction(directory) {
     if (!paths.includes(name)) throw new Error("Required release path is absent: " + name);
   }
   const archive = git("archive", "--format=tar", revision, "--", ...paths);
-  const readme = git("show", revision + ":scripts/production/README.md").toString()
-    .replace("](../../render.yaml)", "](render.yaml)");
+  const productionRevision = tree.some(entry => entry.endsWith("\t.printsafe-production"));
+  const readme = productionRevision ? git("show", revision + ":README.md").toString() :
+    git("show", revision + ":scripts/production/README.md").toString().replace("](../../render.yaml)", "](render.yaml)");
   const commonIgnore = git("show", revision + ":.gitignore").toString();
   fs.mkdirSync(destination);
   execFileSync("tar", ["-xf", "-", "-C", destination], { input: archive });
   fs.writeFileSync(path.join(destination, ".printsafe-production"), "", { flag: "wx" });
   fs.writeFileSync(path.join(destination, "README.md"), readme, { flag: "wx" });
-  fs.writeFileSync(path.join(destination, ".gitignore"), commonIgnore.trimEnd() +
+  fs.writeFileSync(path.join(destination, ".gitignore"), productionRevision ? commonIgnore : commonIgnore.trimEnd() +
     "\n\n# Private checkout and documentation files\n/docs/\n/AGENTS.md\n/AGENDA.md\n/AUDIT_BASELINE.md\nREADME.md\n!/README.md\n",
   { flag: "wx" });
   console.log(`Exported ${paths.length + 3} production files to ${destination}`);

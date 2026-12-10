@@ -12,8 +12,6 @@ npm-debug.log*
 # Private runtime settings, credentials and backups
 .env
 .env.*
-!.env.example
-!.env.*.example
 *.local
 *.key
 *.pem
@@ -52,3 +50,11 @@ npm-debug.log*
 !/.vscode/extensions.json
 .DS_Store
 Thumbs.db
+
+# Private checkout and documentation files
+/docs/
+/AGENTS.md
+/AGENDA.md
+/AUDIT_BASELINE.md
+README.md
+!/README.md
