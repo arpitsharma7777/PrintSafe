@@ -6,7 +6,7 @@ services:
     region: frankfurt
     numInstances: 1
     autoDeployTrigger: "off"
-    buildCommand: npm --prefix backend ci --omit=dev --engine-strict && npm --prefix frontend ci --include=dev --engine-strict && npm --prefix frontend run build
+    buildCommand: npm --prefix backend ci --omit=dev --engine-strict && npm --prefix frontend ci --include=dev --engine-strict && npm --prefix frontend run build && node scripts/trimRenderBuild.js
     preDeployCommand: npm --prefix backend run db:migrate
     startCommand: node backend/src/server.js
     healthCheckPath: /api/health
