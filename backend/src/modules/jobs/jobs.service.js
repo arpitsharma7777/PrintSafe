@@ -167,6 +167,7 @@ const printJob = async (jobId, { printerName, copies, pageRange, operatorShopId 
       if (session.shop_id !== operatorShopId) throw new AppError("Access denied for this job", 403);
       const current = await findJobById(jobId, client);
       if (current?.status === "FAILED") await assertRetryable(jobId, client);
+      await require("./browserPrint").assertNoPendingBrowserAttempt(client, jobId);
       const claimed = await markJobPrinting(jobId, existingJob.session_id, client);
       if (!claimed) await getEligibleSession(existingJob.session_id, client);
       if (claimed) await reserveAttempt(client, { id: attemptId, jobId, printerName, copies, pageRange });

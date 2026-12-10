@@ -9,6 +9,7 @@ import { FileText, Printer, Trash2 } from "lucide-react";
 interface JobRowProps {
   job: Job;
   onPrint?: (jobId: string, options: PrintOptions) => void;
+  browserPrinting?: boolean;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
   isPrinting: boolean;
@@ -18,6 +19,7 @@ interface JobRowProps {
 export const JobRow: React.FC<JobRowProps> = ({
   job,
   onPrint,
+  browserPrinting,
   onDelete,
   isActionLoading,
   isPrinting,
@@ -115,8 +117,8 @@ export const JobRow: React.FC<JobRowProps> = ({
           {(job.status === "PENDING" || job.status === "FAILED") && (
             <Button
               size="sm"
-              onClick={() => onPrint?.(job.id, { copies: 1, pageRange: "all" })}
-              disabled={!onPrint || isActionLoading || isPrinting}
+              onClick={() => browserPrinting ? setActivePreviewJobId(job.id) : onPrint?.(job.id, { copies: 1, pageRange: "all" })}
+              disabled={(!browserPrinting && !onPrint) || isActionLoading || isPrinting}
               className="h-7 text-[10px] font-bold px-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white shadow-sm flex items-center gap-1"
             >
               {isPrinting ? (
@@ -124,7 +126,7 @@ export const JobRow: React.FC<JobRowProps> = ({
               ) : (
                 <Printer className="h-3 w-3" />
               )}
-              {job.status === "FAILED" ? (isPrinting ? "Retrying..." : "Retry") : (isPrinting ? "Printing..." : "Print")}
+              {browserPrinting ? "Print" : job.status === "FAILED" ? (isPrinting ? "Retrying..." : "Retry") : (isPrinting ? "Printing..." : "Print")}
             </Button>
           )}
 

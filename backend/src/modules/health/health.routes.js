@@ -10,6 +10,7 @@ let migrations;
 const { verifyPrivateStorage } = require("../jobs/fileStorage");
 const profile = require("../../config/storage").storageConfig();
 const cloud = profile.driver === "s3";
+const { browserPrintingEnabled } = require("../../config/printExecution");
 
 async function productionDatabaseReady() {
   migrations ??= readdirSync(path.join(__dirname, "../../../db/migrations")).filter(f => f.endsWith(".sql")).sort();
@@ -32,11 +33,14 @@ async function productionDatabaseReady() {
                   in_flight_copy, state, started_at, updated_at, released_at FROM print_attempts) p,
           (SELECT token_digest, expires_at FROM operator_session_revocations) r,
           (SELECT id, code_digest, email, created_at, expires_at, revoked_at, redeemed_at FROM shop_registration_invites) i
+          ${browserPrintingEnabled ? ", (SELECT id, job_id, operator_id, started_at, resolved_at, outcome FROM browser_print_attempts) b" : ""}
         LIMIT 0
       ) SELECT filename FROM schema_migrations WHERE NOT EXISTS (SELECT FROM schema_probe)
           AND (SELECT count(*) FROM pg_index WHERE indisunique AND indisvalid AND indexrelid IN
                (to_regclass('operators_normalized_email_uidx'), to_regclass('print_attempts_one_unresolved_job_idx'),
                 to_regclass('print_attempts_one_printer_owner_idx'))) = 3
+          ${browserPrintingEnabled ? `AND EXISTS (SELECT 1 FROM pg_index WHERE indisunique AND indisvalid
+            AND indexrelid=to_regclass('browser_print_attempts_one_unresolved_job_idx'))` : ""}
           ${cloud ? `AND EXISTS (
             SELECT 1 FROM document_object_inventory WHERE singleton AND storage_scope=$1 AND quarantine_count=0
               AND last_scan > clock_timestamp() - interval '3 minutes'

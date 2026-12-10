@@ -7,6 +7,7 @@ import type { PrintOptions } from "../api/jobs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
 import { Button } from "../../../components/ui/button";
 import { ZoomIn, ZoomOut, Maximize2, Trash2 } from "lucide-react";
+import { BrowserPrintControls } from "./BrowserPrintControls";
 import "react-pdf/dist/Page/TextLayer.css";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 
@@ -22,6 +23,7 @@ const pdfDocumentOptions = { wasmUrl: "/wasm/" };
 interface PdfPreviewDialogProps {
   jobs: Job[];
   onPrint?: (jobId: string, options: PrintOptions) => void;
+  browserPrinting?: boolean;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
 }
@@ -44,10 +46,11 @@ function validateCustomRange(range: string, pageCount: number | null) {
 const PreviewBody: React.FC<{
   job: Job;
   onPrint?: (jobId: string, options: PrintOptions) => void;
+  browserPrinting?: boolean;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
   onClose: () => void;
-}> = ({ job, onPrint, onDelete, isActionLoading, onClose }) => {
+}> = ({ job, onPrint, browserPrinting, onDelete, isActionLoading, onClose }) => {
   const [copies, setCopies] = useState(1);
   const [pageRange, setPageRange] = useState("all");
   const [customRange, setCustomRange] = useState("");
@@ -167,7 +170,7 @@ const PreviewBody: React.FC<{
               <div className="text-center space-y-2 py-10">
                 <p className="text-xs font-bold text-slate-500">PDF preview unavailable</p>
                 <p className="text-[11px] text-slate-400 max-w-[220px]">
-                  {previewError} You can still print this job.
+                  {previewError} {onPrint && "You can still print this job."}
                 </p>
               </div>
             ) : previewUrl ? (
@@ -220,7 +223,7 @@ const PreviewBody: React.FC<{
         </div>
 
         <div className="md:col-span-2 flex flex-col justify-between space-y-6">
-          <div className="space-y-4">
+          {!browserPrinting && <div className="space-y-4">
             <h3 className="text-xs font-black text-slate-400 uppercase tracking-wider border-b pb-1.5">
               Print Settings
             </h3>
@@ -297,16 +300,17 @@ const PreviewBody: React.FC<{
                 <span className="text-slate-600 dark:text-slate-300 font-mono">{pageCount}</span>
               </div>
             </div>
-          </div>
+          </div>}
 
           <div className="flex flex-col gap-2 border-t pt-4">
-            <Button
+            {browserPrinting ? <BrowserPrintControls jobId={job.id}
+              canStart={!!previewUrl && !isActionLoading && (job.status === "PENDING" || job.status === "FAILED")} /> : <Button
               onClick={handlePrintConfirm}
               disabled={!onPrint || isActionLoading}
               className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 rounded-lg text-xs shadow-sm flex items-center justify-center gap-1.5"
             >
               Confirm Print
-            </Button>
+            </Button>}
 
             <div className="flex gap-2">
               <Button
@@ -338,6 +342,7 @@ const PreviewBody: React.FC<{
 export const PdfPreviewDialog: React.FC<PdfPreviewDialogProps> = ({
   jobs,
   onPrint,
+  browserPrinting,
   onDelete,
   isActionLoading,
 }) => {
@@ -355,6 +360,7 @@ export const PdfPreviewDialog: React.FC<PdfPreviewDialogProps> = ({
           key={job.id}
           job={job}
           onPrint={onPrint}
+          browserPrinting={browserPrinting}
           onDelete={onDelete}
           isActionLoading={isActionLoading}
           onClose={() => setActivePreviewJobId(null)}

@@ -161,6 +161,8 @@ const publicRegistrationGlobalLimiter = limitPublicRequests("public-registration
   "The local shop registration limit was reached. Try again later.", { fallback: false, keyGenerator: () => "all" });
 const publicReadRateLimiter = limitPublicRequests("public-read", 60_000, 120,
   "Too many requests. Please try again later.");
+const browserPrintRateLimiter = limitPublicRequests("browser-print", 60_000, 30,
+  "Too many browser printing requests. Please try again later.", { fallback: false });
 const qrRateLimiter = limitPublicRequests("qr-image", 60_000, 30,
   "Too many QR code requests. Please try again later.");
 
@@ -173,6 +175,7 @@ module.exports = {
   publicRegistrationIpLimiter,
   publicRegistrationGlobalLimiter,
   publicReadRateLimiter,
+  browserPrintRateLimiter,
   qrRateLimiter,
   ResilientRedisStore,
 };

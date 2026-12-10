@@ -105,7 +105,7 @@ const requireJobShopAccess = async (req, res, next) => {
     if (typeof jobId !== "string" || !isValidUuid(jobId)) throw new AppError("Invalid job ID format", 400);
 
     const jobResult = await pool.query(
-      `SELECT jobs.id, sessions.shop_id
+      `SELECT jobs.id, jobs.session_id, sessions.shop_id
        FROM jobs
        INNER JOIN sessions ON jobs.session_id = sessions.id
        WHERE jobs.id = $1`,

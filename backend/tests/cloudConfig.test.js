@@ -10,10 +10,11 @@ const cloud = {
   S3_REGION: "fixture", S3_ACCESS_KEY_ID: "fixture-id", S3_SECRET_ACCESS_KEY: "fixture-secret",
 };
 
-test("synthetic configuration cannot fall back to local storage or enable printing", () => {
+test("synthetic configuration requires explicit S3 and keeps native printing disabled", () => {
   assert.deepEqual(storageConfig({}), { driver: "filesystem" });
   assert.throws(() => storageConfig({ ...cloud, PRINTSAFE_STORAGE_DRIVER: undefined }), /explicit S3 driver/);
-  assert.throws(() => storageConfig({ ...cloud, PRINT_EXECUTION_MODE: "windows-local" }), /disabled printing/);
+  assert.throws(() => storageConfig({ ...cloud, PRINT_EXECUTION_MODE: "windows-local" }), /no native printing/);
+  assert.equal(storageConfig({ ...cloud, PRINT_EXECUTION_MODE: "browser" }).driver, "s3");
   assert.throws(() => storageConfig({ ...cloud, SHOP_REGISTRATION_MODE: "public" }), /restricted registration/);
   assert.throws(() => storageConfig({ ...cloud, S3_ENDPOINT: "http://store.fixture.invalid/" }), /Invalid private S3/);
 });
@@ -35,6 +36,7 @@ test("production synthetic profile requires TLS and authenticated Redis", () => 
     REDIS_URL: "rediss://default:fixture@redis.fixture.invalid:6379",
     FRONTEND_URL: "https://app.fixture.invalid", PUBLIC_BACKEND_URL: "https://app.fixture.invalid" };
   assert.doesNotThrow(() => validateProduction(settings));
+  assert.doesNotThrow(() => validateProduction({ ...settings, PRINT_EXECUTION_MODE: "browser" }));
   assert.throws(() => validateProduction({ ...settings, DATABASE_TLS_REQUIRED: "false" }), /DATABASE_TLS_REQUIRED/);
   assert.throws(() => validateProduction({ ...settings, NODE_TLS_REJECT_UNAUTHORIZED: "0" }), /NODE_TLS_REJECT_UNAUTHORIZED/);
   assert.throws(() => validateProduction({ ...settings, REDIS_URL: "redis://redis.fixture.invalid" }), /REDIS_URL/);

@@ -121,7 +121,7 @@ export const usePrinters = () => {
   return useQuery({
     queryKey: ["printers"],
     queryFn: async () => {
-      const response = await apiClient.get<ApiResponse<{ printers: DiscoveredPrinter[]; printingEnabled: boolean }>>(
+      const response = await apiClient.get<ApiResponse<{ printers: DiscoveredPrinter[]; printingEnabled: boolean; browserPrintingEnabled: boolean }>>(
         "/printers"
       );
       return response.data.data;

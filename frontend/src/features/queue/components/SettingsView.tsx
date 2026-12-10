@@ -9,6 +9,7 @@ interface SettingsViewProps {
   shop: Shop | undefined;
   printers: DiscoveredPrinter[];
   cloudDisabled: boolean;
+  browserPrinting?: boolean;
   selectedPrinter: string;
   onPrinterChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
   onSetupComplete: () => void;
@@ -18,6 +19,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   shop,
   printers,
   cloudDisabled,
+  browserPrinting,
   selectedPrinter,
   onPrinterChange,
   onSetupComplete,
@@ -147,6 +149,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </CardTitle>
         </CardHeader>
         <CardContent className="p-5 space-y-4">
+          {browserPrinting ? <p className="text-sm text-slate-500">
+            Choose a printer installed on this computer from the browser print dialog.
+          </p> : <>
           <div className="space-y-1">
             <label htmlFor="preferred-printer" className="text-[10px] font-extrabold text-slate-500 uppercase">
               Preferred Printer
@@ -179,6 +184,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
             {updateSettings.isPending ? "Saving..." : "Save Preferred Printer"}
           </Button>
+          </>}
         </CardContent>
       </Card>
     </div>
