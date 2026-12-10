@@ -32,6 +32,7 @@ const { parsePageRange, resolvePageNumbers } = require("./pdfUtils");
 const { inspectPdf } = require("./pdfProcessing");
 const { getJobFilePath, ensureSessionDirectory } = require("./fileStorage");
 const { enqueueSource, tryPurge, handoffArtifact } = require("../cleanup/purge.service");
+const { storageConfig, isObjectKey } = require("../../config/storage");
 
 const createPrintJob = async ({ sessionId, uploadedFile, isInterrupted = () => false }) => {
   const storageKey = `sessions/${sessionId}/${uploadedFile.filename}`;
@@ -43,6 +44,9 @@ const createPrintJob = async ({ sessionId, uploadedFile, isInterrupted = () => f
   };
 
   const { pageCount } = await inspectPdf(uploadedFile.path);
+  if (storageConfig().driver === "s3") {
+    return require("./objectDocuments").upload({ sessionId, uploadedFile, pageCount, isInterrupted });
+  }
 
   try {
     const { job } = await withSessionLock(sessionId, async (client, session) => {
@@ -110,6 +114,7 @@ const printJob = async (jobId, { printerName, copies, pageRange, operatorShopId 
   if (!existingJob) {
     throw new AppError("Job not found", 404);
   }
+  if (isObjectKey(existingJob.storage_key)) throw new AppError("Physical printing is disabled for cloud documents.", 403);
 
   const eligible = await getEligibleSession(existingJob.session_id);
   if (eligible.shop_id !== operatorShopId) throw new AppError("Access denied for this job", 403);
@@ -304,6 +309,11 @@ const getJobPreviewPath = async (jobId) => {
     throw new AppError("Preview is only available before printing or deletion", 409);
   }
 
+  if (isObjectKey(job.storage_key)) {
+    if (storageConfig().driver !== "s3") throw new AppError("Document storage is unavailable.", 503);
+    return { job, objectDocument: true };
+  }
+  if (storageConfig().driver === "s3") throw new AppError("Document storage is unavailable.", 503);
   const filePath = getJobFilePath(job.session_id, job.storage_key);
   const exists = await fileExists(filePath);
   if (!exists) {

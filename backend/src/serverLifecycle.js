@@ -59,7 +59,9 @@ function createServerLifecycle(overrides = {}) {
 
       if (deps.env.nodeEnv === "production") {
         await require("./config/production").verifyFrontendBuild();
-        await require("./modules/jobs/fileStorage").verifyPrivateStorage();
+        if (require("./config/storage").storageConfig().driver === "filesystem") {
+          await require("./modules/jobs/fileStorage").verifyPrivateStorage();
+        }
       }
       await deps.connectRedis();
       if (shuttingDown) return null;

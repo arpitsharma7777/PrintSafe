@@ -8,7 +8,8 @@ const MIN_AGE_MS = 24 * 60 * 60_000;
 let cursor = null;
 
 async function reconcileCandidate(candidate, now) {
-  const artifact = describeArtifact(sourceArtifact(candidate));
+  const source = sourceArtifact(candidate);
+  const artifact = source && describeArtifact(source);
   if (!artifact) return "preserved";
   const client = await pool.connect();
   try {

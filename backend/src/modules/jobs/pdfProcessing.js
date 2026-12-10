@@ -2,7 +2,8 @@ const { Worker } = require("node:worker_threads");
 const path = require("node:path");
 const AppError = require("../../utils/AppError");
 
-const MAX_PDF_BYTES = 10 * 1024 * 1024;
+const storage = require("../../config/storage").storageConfig();
+const MAX_PDF_BYTES = storage.maxPdfBytes ?? 10 * 1024 * 1024;
 const MAX_PDF_PAGES = 500;
 const PDF_DEADLINE_MS = 10_000;
 const IDLE_TIMEOUT_MS = 2_000;
@@ -14,7 +15,7 @@ function resultError(result) {
   if (result.error === "missing") return new AppError("Source file is missing.", 410);
   if (result.error === "read") return new AppError("Source PDF could not be read.", 500);
   if (result.error) {
-    return new AppError(`Use a readable, unencrypted PDF with 1–${MAX_PDF_PAGES} pages and at most 10 MB.`, 400);
+    return new AppError(`Use a readable, unencrypted PDF with 1–${MAX_PDF_PAGES} pages and at most ${Math.floor(MAX_PDF_BYTES / 1024)} KiB.`, 400);
   }
   return null;
 }
@@ -60,7 +61,7 @@ function createSlot() {
 async function inspectPdf(filePath, intervals) {
   let slot = [...slots].find(candidate => !candidate.task && !candidate.retiring);
   if (!slot) {
-    if (slots.size >= 2) throw new AppError("PDF processing is busy. Please try again shortly.", 503);
+    if (slots.size >= (storage.pdfWorkers ?? 2)) throw new AppError("PDF processing is busy. Please try again shortly.", 503);
     slot = createSlot();
   }
   clearTimeout(slot.idle);

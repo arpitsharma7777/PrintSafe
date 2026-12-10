@@ -8,6 +8,8 @@ const { readdirSync } = require("node:fs");
 const path = require("node:path");
 let migrations;
 const { verifyPrivateStorage } = require("../jobs/fileStorage");
+const profile = require("../../config/storage").storageConfig();
+const cloud = profile.driver === "s3";
 
 async function productionDatabaseReady() {
   migrations ??= readdirSync(path.join(__dirname, "../../../db/migrations")).filter(f => f.endsWith(".sql")).sort();
@@ -34,8 +36,14 @@ async function productionDatabaseReady() {
       ) SELECT filename FROM schema_migrations WHERE NOT EXISTS (SELECT FROM schema_probe)
           AND (SELECT count(*) FROM pg_index WHERE indisunique AND indisvalid AND indexrelid IN
                (to_regclass('operators_normalized_email_uidx'), to_regclass('print_attempts_one_unresolved_job_idx'),
-                to_regclass('print_attempts_one_printer_owner_idx'))) = 3`,
+                to_regclass('print_attempts_one_printer_owner_idx'))) = 3
+          ${cloud ? `AND EXISTS (
+            SELECT 1 FROM document_object_inventory WHERE singleton AND storage_scope=$1 AND quarantine_count=0
+              AND last_scan > clock_timestamp() - interval '3 minutes'
+          ) AND NOT EXISTS (SELECT 1 FROM jobs WHERE storage_key NOT LIKE 'printsafe/v1/%'
+                             AND status IN ('PENDING','PRINTING','FAILED'))` : ""}`,
       query_timeout: 1500,
+      ...(cloud && { values: [profile.scope] }),
     });
     const names = rows.map(row => row.filename).sort();
     return names.length === migrations.length && names.every((name, i) => name === migrations[i]);
@@ -48,13 +56,18 @@ async function productionDatabaseReady() {
 }
 
 let inFlight;
+let lastCheck;
 function productionCheck() {
+  if (cloud && lastCheck && Date.now() - lastCheck.at < 10_000) return lastCheck.result;
   if (!inFlight) {
     inFlight = Promise.all([
       productionDatabaseReady().catch(() => false),
       checkRedisHealth().then(result => result.status === "UP", () => false),
-      verifyPrivateStorage().then(() => true, () => false),
-    ]).finally(() => { inFlight = undefined; });
+      (cloud ? require("../jobs/objectStorage").verifyBucket() : verifyPrivateStorage()).then(() => true, () => false),
+    ]).then(result => {
+      if (cloud) lastCheck = { at: Date.now(), result };
+      return result;
+    }).finally(() => { inFlight = undefined; });
   }
   return inFlight;
 }

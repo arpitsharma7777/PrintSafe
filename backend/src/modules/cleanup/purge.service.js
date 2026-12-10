@@ -3,6 +3,7 @@ const { randomUUID } = require("node:crypto");
 const pool = require("../../config/db");
 const logger = require("../../utils/logger");
 const repository = require("./purge.repository");
+const { isObjectKey } = require("../../config/storage");
 const {
   describeArtifact, inspectArtifact, acquireArtifactGuard, recordUnstartedClaim, findUnstartedClaim,
 } = require("../jobs/fileStorage");
@@ -22,6 +23,7 @@ const blocked = (now, code, refund = false) => ({
 });
 
 function sourceArtifact(job) {
+  if (isObjectKey(job.storage_key)) return null;
   const artifact = { kind: "SOURCE", key: job.storage_key, sessionId: job.session_id, jobId: job.id };
   if (describeArtifact(artifact)) return artifact;
   // Record the obligation without ever treating an unrecognized legacy path as safe to unlink.
@@ -29,6 +31,10 @@ function sourceArtifact(job) {
 }
 
 async function enqueueSource(db, job) {
+  if (isObjectKey(job.storage_key)) {
+    await require("../jobs/objectDocuments").enqueue(db, job);
+    return null;
+  }
   const artifact = sourceArtifact(job);
   await repository.enqueue(db, artifact);
   return artifact;
@@ -159,6 +165,7 @@ async function attemptPurge(artifact, { now = systemClock } = {}) {
 }
 
 async function tryPurge(artifact, options) {
+  if (!artifact) return null;
   try { return await attemptPurge(artifact, options); } catch (error) {
     logger.warn({ artifactKind: artifact.kind, jobId: artifact.jobId, code: safeCode(error) },
       "Purge outcome unavailable. Durable work will be checked again.");
