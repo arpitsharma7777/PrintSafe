@@ -1,4 +1,4 @@
-const fs = require("fs");
+const { openPreview } = require("./fileStorage");
 const { pipeline } = require("node:stream/promises");
 const AppError = require("../../utils/AppError");
 const { sendSuccess } = require("../../utils/apiResponse");
@@ -93,7 +93,7 @@ const getJobPreviewController = async (req, res, next) => {
     const disposition = inlinePdfDisposition(job.original_filename);
     let handle;
     try {
-      handle = await fs.promises.open(filePath, "r");
+      handle = await openPreview(filePath);
     } catch (error) {
       if (error.code === "ENOENT") throw new AppError("Preview file is no longer available", 410);
       throw error;
@@ -101,6 +101,7 @@ const getJobPreviewController = async (req, res, next) => {
 
     try {
       if (res.destroyed) return;
+      res.setHeader("Cache-Control", "private, no-store");
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader("Content-Disposition", disposition);
       await pipeline(handle.createReadStream(), res);

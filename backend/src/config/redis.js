@@ -1,4 +1,3 @@
-const { createClient } = require("redis");
 const env = require("./env");
 const logger = require("../utils/logger");
 
@@ -11,10 +10,15 @@ let hasConnectedOnce = false;
  * Catches startup errors safely.
  */
 const connectRedis = async () => {
+  const { createClient } = require("redis");
   client = createClient({
     url: env.redisUrl,
+    disableOfflineQueue: true,
+    ...(env.nodeEnv === "production" && { commandOptions: { timeout: 2000 }, commandsQueueMaxLength: 256 }),
     socket: {
+      connectTimeout: 2000,
       reconnectStrategy: (retries) => {
+        if (env.nodeEnv === "production") return Math.min(250 * (1 + retries), 5000);
         // If we haven't connected successfully once, fail fast on startup connection
         if (!hasConnectedOnce) {
           isConnected = false;
@@ -54,7 +58,12 @@ const connectRedis = async () => {
   });
 
   try {
-    await client.connect();
+    const pending = client.connect();
+    if (env.nodeEnv === "production") {
+      pending.catch(() => logger.warn("Redis connection unavailable"));
+    } else {
+      await pending;
+    }
   } catch (error) {
     logger.error(error, "Failed to connect to Redis during startup. Continuing in PostgreSQL-only mode.");
     isConnected = false;
@@ -121,7 +130,7 @@ const checkRedisHealth = async () => {
     const latency = Date.now() - start;
     return { status: "UP", latencyMs: latency };
   } catch (error) {
-    return { status: "DOWN", error: error.message };
+    return { status: "DOWN", error: "Redis unavailable" };
   } finally {
     if (timeoutId) {
       clearTimeout(timeoutId);

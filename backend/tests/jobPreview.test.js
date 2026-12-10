@@ -58,6 +58,7 @@ test("preview sends an inline Unicode filename and closes the file after streami
     const response = await fetch(url, { signal: AbortSignal.timeout(4000) });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("content-type"), "application/pdf");
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
     assert.equal(response.headers.get("content-disposition"),
       "inline; filename=\"__.pdf\"; filename*=UTF-8''%E6%96%87%E6%9B%B8.pdf");
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);

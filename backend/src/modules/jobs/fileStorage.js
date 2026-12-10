@@ -2,7 +2,9 @@ const path = require("path");
 const fs = require("node:fs/promises");
 const { createHash, randomUUID } = require("node:crypto");
 
-const UPLOADS_ROOT = path.join(__dirname, "../../../uploads");
+const production = process.env.NODE_ENV === "production";
+const mount = process.env.PRIVATE_STORAGE_MOUNT;
+const UPLOADS_ROOT = production && mount ? path.join(mount, "documents") : path.join(__dirname, "../../../uploads");
 const STAGING_ROOT = path.join(UPLOADS_ROOT, ".staging");
 const LOCK_ROOT = path.join(UPLOADS_ROOT, ".purge-locks");
 let storageRootIdentity;
@@ -45,15 +47,63 @@ async function checkDirectory(directory, { create = false, absent = false } = {}
 }
 
 async function checkRoot(create = false) {
+  if (production) await checkMount();
   await checkDirectory(path.dirname(UPLOADS_ROOT));
-  await checkDirectory(UPLOADS_ROOT, { create });
+  await checkDirectory(UPLOADS_ROOT, { create: create && (!production || !storageRootIdentity) });
   const stat = await fs.lstat(UPLOADS_ROOT, { bigint: true });
   const identity = [stat.dev, stat.ino, stat.birthtimeNs].join(":");
   if (!stat.isDirectory() || stat.isSymbolicLink() ||
       (typeof process.getuid === "function" &&
-       (stat.uid !== BigInt(process.getuid()) || (stat.mode & 0o022n) !== 0n)) ||
+       (stat.uid !== BigInt(process.getuid()) || (stat.mode & (production ? 0o077n : 0o022n)) !== 0n)) ||
       (storageRootIdentity && identity !== storageRootIdentity)) throw unsafePath();
   storageRootIdentity = identity;
+}
+
+async function checkMount() {
+  if (process.platform !== "linux" || !mount || !path.isAbsolute(mount) ||
+      mount === "/" || path.resolve(mount) !== mount) throw unsafePath();
+  const { frontendDist } = require("../../config/production");
+  if (mount === frontendDist || mount.startsWith(frontendDist + path.sep) ||
+      frontendDist.startsWith(mount + path.sep)) throw unsafePath();
+  await checkDirectory(mount);
+  const mountStat = await fs.stat(mount);
+  if ((mountStat.mode & 0o022) !== 0 ||
+      ![0, process.getuid()].includes(mountStat.uid)) throw unsafePath();
+  const table = await fs.readFile("/proc/self/mountinfo", "utf8");
+  const entry = table.split("\n").find(line => line.split(" ")[4] === mount);
+  if (!entry || !entry.split(" ")[5].split(",").includes("rw") ||
+      /^(overlay|tmpfs|ramfs)$/.test(entry.split(" - ")[1].split(" ")[0])) throw unsafePath();
+}
+
+async function openPreview(file) {
+  if (!production) return fs.open(file, "r");
+  const directory = path.dirname(file);
+  if (path.dirname(directory) !== UPLOADS_ROOT || !sessionPattern.test(path.basename(directory))) throw unsafePath();
+  const before = await inspectArtifact({ directory, file });
+  if (!before) throw Object.assign(new Error("Preview unavailable"), { code: "ENOENT" });
+  const handle = await fs.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat({ bigint: true });
+    if (!stat.isFile() || stat.nlink !== 1n || identityOf(stat) !== before.identity) throw unsafePath();
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+async function verifyPrivateStorage() {
+  await checkRoot(true);
+  const stat = await fs.lstat(UPLOADS_ROOT);
+  if ((stat.mode & 0o077) !== 0) throw unsafePath();
+  await fs.access(UPLOADS_ROOT, fs.constants.W_OK | fs.constants.X_OK);
+  for (const dir of [STAGING_ROOT, LOCK_ROOT]) {
+    await checkDirectory(dir, { create: true });
+    const child = await fs.lstat(dir);
+    if (child.uid !== stat.uid || child.dev !== stat.dev || (child.mode & 0o077) !== 0) throw unsafePath();
+    await fs.access(dir, fs.constants.W_OK | fs.constants.X_OK);
+  }
+  await checkRoot();
 }
 
 async function ensureSessionDirectory(sessionId) {
@@ -64,6 +114,13 @@ async function ensureSessionDirectory(sessionId) {
 
 async function newUploadStagingPath() {
   await checkRoot(true);
+  if (production) {
+    const { bavail, bsize } = await fs.statfs(UPLOADS_ROOT, { bigint: true });
+    if (bavail * bsize < 128n * 1024n * 1024n) {
+      const AppError = require("../../utils/AppError");
+      throw new AppError("Document storage is temporarily full.", 503);
+    }
+  }
   await checkDirectory(STAGING_ROOT, { create: true });
   return path.join(STAGING_ROOT, "printsafe-upload-" + randomUUID() + ".pdf");
 }
@@ -161,6 +218,8 @@ async function findUnstartedClaim(artifact, token) {
 }
 
 module.exports = {
+  openPreview,
+  verifyPrivateStorage,
   newUploadStagingPath,
   UPLOADS_ROOT,
   STAGING_ROOT,

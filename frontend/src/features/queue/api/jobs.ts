@@ -118,13 +118,13 @@ export interface DiscoveredPrinter {
 }
 
 export const usePrinters = () => {
-  return useQuery<DiscoveredPrinter[]>({
+  return useQuery({
     queryKey: ["printers"],
     queryFn: async () => {
-      const response = await apiClient.get<ApiResponse<{ printers: DiscoveredPrinter[] }>>(
+      const response = await apiClient.get<ApiResponse<{ printers: DiscoveredPrinter[]; printingEnabled: boolean }>>(
         "/printers"
       );
-      return response.data.data.printers;
+      return response.data.data;
     },
     refetchInterval: 30000,
     refetchOnWindowFocus: true,

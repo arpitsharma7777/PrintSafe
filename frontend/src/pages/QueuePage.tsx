@@ -50,7 +50,9 @@ export const QueuePage: React.FC = () => {
   const { data: jobs = [], isLoading, isError, error, refetch } = useJobs(authShop?.id);
   const printMutation = usePrintJob();
   const deleteMutation = useDeleteJob();
-  const { data: printers = [] } = usePrinters();
+  const { data: inventory } = usePrinters();
+  const printers = inventory?.printers ?? [];
+  const canPrint = inventory?.printingEnabled === true && printers.length > 0;
 
   const [search, setSearch] = useSearchParams();
   const view = search.get("view");
@@ -267,7 +269,7 @@ export const QueuePage: React.FC = () => {
                 className="min-w-0 max-w-full text-xs font-bold bg-slate-50 dark:bg-slate-800 border rounded-lg px-2.5 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
               >
                 {printers.length === 0 ? (
-                  <option value="">No authorized printer available</option>
+                  <option value="">{inventory?.printingEnabled === false ? "Physical printing disabled on this service" : "No authorized printer available"}</option>
                 ) : (
                   printers.map((p) => (
                     <option key={p.name} value={p.name}>
@@ -321,7 +323,7 @@ export const QueuePage: React.FC = () => {
                 <QueueStats jobs={jobs} />
                 <JobTable
                   jobs={jobs}
-                  onPrint={handlePrint}
+                  onPrint={canPrint ? handlePrint : undefined}
                   onDelete={handleDelete}
                   isActionLoading={isActionLoading}
                   activePrintingId={printMutation.isPending ? printMutation.variables?.jobId : null}
@@ -331,7 +333,7 @@ export const QueuePage: React.FC = () => {
                   <Suspense fallback={<p role="status" className="text-sm">Loading PDF preview…</p>}>
                     <PdfPreviewDialog
                       jobs={jobs}
-                      onPrint={handlePrint}
+                      onPrint={canPrint ? handlePrint : undefined}
                       onDelete={handleDelete}
                       isActionLoading={isActionLoading}
                     />
@@ -392,6 +394,7 @@ export const QueuePage: React.FC = () => {
               key={shop?.id || "settings"}
               shop={shop}
               printers={printers}
+              cloudDisabled={inventory?.printingEnabled === false}
               selectedPrinter={effectivePrinter}
               onPrinterChange={handlePrinterChange}
               onSetupComplete={() => setSearch({})}

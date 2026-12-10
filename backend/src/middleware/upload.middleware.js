@@ -92,7 +92,19 @@ const uploadPdf = multer({
   },
 }).single("file");
 
+let activeUploads = 0;
 const handlePdfUpload = (req, res, next) => {
+  if (process.env.NODE_ENV === "production") {
+    if (activeUploads >= 4) return next(new AppError("Document uploads are busy. Try again shortly.", 503));
+    activeUploads++;
+    const release = () => {
+      res.off("finish", release);
+      res.off("close", release);
+      activeUploads--;
+    };
+    res.once("finish", release);
+    res.once("close", release);
+  }
   uploadPdf(req, res, (error) => {
     if (!error) {
       return next();

@@ -8,6 +8,7 @@ import { Button } from "../../../components/ui/button";
 interface SettingsViewProps {
   shop: Shop | undefined;
   printers: DiscoveredPrinter[];
+  cloudDisabled: boolean;
   selectedPrinter: string;
   onPrinterChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
   onSetupComplete: () => void;
@@ -16,6 +17,7 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   shop,
   printers,
+  cloudDisabled,
   selectedPrinter,
   onPrinterChange,
   onSetupComplete,
@@ -168,7 +170,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </select>
           </div>
           {!printers.length && <p className="text-sm text-slate-500">
-            Printer setup required. Ask an administrator to authorize a printer or check the assigned printer.
+            {cloudDisabled ? "Physical printing is disabled on this service. Uploads and previews remain available." : "Printer setup required. Ask an administrator to authorize a printer or check the assigned printer."}
           </p>}
           <Button
             onClick={handleSavePrinter}

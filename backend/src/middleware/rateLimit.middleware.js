@@ -5,6 +5,9 @@ const env = require("../config/env");
 const { isRedisActive, getRedisClient } = require("../config/redis");
 const logger = require("../utils/logger");
 const AppError = require("../utils/AppError");
+// Render ingress also has an internal service path. Share each production
+// endpoint's budget until a trusted client-address boundary is proven on staging.
+const productionKeys = env.nodeEnv === "production" ? { keyGenerator: () => "beta" } : {};
 
 /**
  * Resilient rate-limit store that dynamically routes commands to RedisStore if Redis is connected,
@@ -12,7 +15,7 @@ const AppError = require("../utils/AppError");
  */
 class ResilientRedisStore {
   constructor(options = {}) {
-    this.memoryStore = options.fallback === false ? null : new MemoryStore();
+    this.memoryStore = env.nodeEnv === "production" || options.fallback === false ? null : new MemoryStore();
     this.redisStore = new RedisStore({
       sendCommand: async (...args) => {
         if (!isRedisActive()) {
@@ -33,14 +36,20 @@ class ResilientRedisStore {
 
   async increment(key) {
     if (isRedisActive()) {
+      let timer;
       try {
-        return await this.redisStore.increment(key);
+        const result = this.redisStore.increment(key);
+        if (env.nodeEnv !== "production") return await result;
+        // A ready socket can stall after writing its command. Bound the HTTP decision too.
+        return await Promise.race([result, new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Rate limit deadline elapsed")), 2000);
+        })]);
       } catch (error) {
-        if (!this.memoryStore) throw new AppError("Public registration is temporarily unavailable.", 503);
+        if (!this.memoryStore) throw new AppError("Request limit service temporarily unavailable.", 503);
         logger.error(error, "Redis rate limit increment failed. Falling back to MemoryStore.", { key });
-      }
+      } finally { clearTimeout(timer); }
     }
-    if (!this.memoryStore) throw new AppError("Public registration is temporarily unavailable.", 503);
+    if (!this.memoryStore) throw new AppError("Request limit service temporarily unavailable.", 503);
     return await this.memoryStore.increment(key);
   }
 
@@ -73,6 +82,7 @@ class ResilientRedisStore {
  * Rate limiter for session creation endpoint (POST /api/sessions)
  */
 const sessionRateLimiter = rateLimit({
+  ...productionKeys,
   windowMs: env.sessionRateLimitWindowMs,
   max: env.sessionRateLimitMax,
   standardHeaders: true,
@@ -92,6 +102,7 @@ const sessionRateLimiter = rateLimit({
  * Rate limiter for job/upload creation endpoint (POST /api/jobs)
  */
 const jobRateLimiter = rateLimit({
+  ...productionKeys,
   windowMs: env.jobRateLimitWindowMs,
   max: env.jobRateLimitMax,
   standardHeaders: true,
@@ -111,6 +122,7 @@ const jobRateLimiter = rateLimit({
  * Rate limiter for printer list querying (GET /api/printers)
  */
 const printerRateLimiter = rateLimit({
+  ...productionKeys,
   windowMs: 60 * 1000, // 1 minute
   max: 15, // limit each IP to 15 requests per minute
   standardHeaders: true,
@@ -128,6 +140,7 @@ const printerRateLimiter = rateLimit({
 
 function limitPublicRequests(name, windowMs, limit, message, { fallback = true, keyGenerator } = {}) {
   return rateLimit({
+    ...productionKeys,
     windowMs,
     limit,
     standardHeaders: true,
