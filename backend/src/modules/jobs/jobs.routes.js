@@ -17,8 +17,9 @@ const {
 } = require("./jobs.controller");
 const { createPrintJob } = require("./jobs.service");
 const { listPrintAttempts } = require("./printAttempts.repository");
+const { requireBrowserPrinting, pendingAttempt, startAttempt, resolveAttempt } = require("./browserPrint");
 const publicJob = require("./publicJob");
-const { jobRateLimiter, publicReadRateLimiter } = require("../../middleware/rateLimit.middleware");
+const { jobRateLimiter, publicReadRateLimiter, browserPrintRateLimiter } = require("../../middleware/rateLimit.middleware");
 const {
   requireAuth,
   requireShopHistoryAccess,
@@ -83,6 +84,21 @@ router.get("/", async (req, res, next) => {
 router.get("/:jobId", publicReadRateLimiter, getJobByIdController);
 
 router.get("/:jobId/preview", requireAuth, requireJobShopAccess, getJobPreviewController);
+const browserRoute = [requireAuth, requireBrowserPrinting, browserPrintRateLimiter, requireJobShopAccess];
+router.get("/:jobId/browser-print", ...browserRoute, async (req, res) => {
+  const attempt = await pendingAttempt(req.job.id, req.operator.id);
+  return sendSuccess(res, 200, "Browser print status fetched", { attempt });
+});
+router.post("/:jobId/browser-print", ...browserRoute, async (req, res, next) => {
+  if (Object.keys(req.body ?? {}).length) throw new AppError("Choose print settings in the browser dialog.", 400);
+  await startAttempt(req.job, req.operator);
+  return getJobPreviewController(req, res, next);
+});
+router.patch("/:jobId/browser-print/:attemptId", ...browserRoute, async (req, res) => {
+  if (!isValidUuid(req.params.attemptId)) throw new AppError("Invalid print attempt ID", 400);
+  await resolveAttempt(req.job, req.operator, req.params.attemptId, req.body?.outcome);
+  return sendSuccess(res, 200, "Operator print outcome recorded");
+});
 router.get("/:jobId/print-attempts", requireAuth, requireJobShopAccess, async (req, res) => {
   const attempts = await listPrintAttempts(req.params.jobId, req.operator.shop_id);
   return sendSuccess(res, 200, "Print attempt evidence fetched", { attempts });

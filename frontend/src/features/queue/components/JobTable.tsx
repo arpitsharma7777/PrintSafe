@@ -9,6 +9,7 @@ import { FileQuestion } from "lucide-react";
 interface JobTableProps {
   jobs: Job[];
   onPrint?: (jobId: string, options: PrintOptions) => void;
+  browserPrinting?: boolean;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
   activePrintingId?: string | null;
@@ -20,6 +21,7 @@ type TabType = "ready" | "progress" | "completed" | "failed";
 export const JobTable: React.FC<JobTableProps> = ({
   jobs,
   onPrint,
+  browserPrinting,
   onDelete,
   isActionLoading,
   activePrintingId = null,
@@ -117,6 +119,7 @@ export const JobTable: React.FC<JobTableProps> = ({
                   key={job.id}
                   job={job}
                   onPrint={onPrint}
+                  browserPrinting={browserPrinting}
                   onDelete={onDelete}
                   isActionLoading={isActionLoading}
                   isPrinting={activePrintingId === job.id}

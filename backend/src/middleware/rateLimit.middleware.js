@@ -158,9 +158,13 @@ const registrationRateLimiter = limitPublicRequests("shop-registration", 15 * 60
 const publicRegistrationIpLimiter = limitPublicRequests("public-registration-ip", 15 * 60_000, 5,
   "Too many registration attempts. Please try again later.", { fallback: false });
 const publicRegistrationGlobalLimiter = limitPublicRequests("public-registration-global", 24 * 60 * 60_000, 20,
-  "The local shop registration limit was reached. Try again later.", { fallback: false, keyGenerator: () => "all" });
+  "The shop registration limit was reached. Try again later.", { fallback: false, keyGenerator: () => "all" });
+const registrationVerificationLimiter = limitPublicRequests("registration-verify", 60_000, 60,
+  "Too many verification attempts. Try again later.", { fallback: false });
 const publicReadRateLimiter = limitPublicRequests("public-read", 60_000, 120,
   "Too many requests. Please try again later.");
+const browserPrintRateLimiter = limitPublicRequests("browser-print", 60_000, 30,
+  "Too many browser printing requests. Please try again later.", { fallback: false });
 const qrRateLimiter = limitPublicRequests("qr-image", 60_000, 30,
   "Too many QR code requests. Please try again later.");
 
@@ -172,7 +176,9 @@ module.exports = {
   registrationRateLimiter,
   publicRegistrationIpLimiter,
   publicRegistrationGlobalLimiter,
+  registrationVerificationLimiter,
   publicReadRateLimiter,
+  browserPrintRateLimiter,
   qrRateLimiter,
   ResilientRedisStore,
 };

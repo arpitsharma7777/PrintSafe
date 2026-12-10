@@ -10,8 +10,9 @@ const { getAuthConfig } = require("../../config/auth");
 const logger = require("../../utils/logger");
 const AppError = require("../../utils/AppError");
 const { loginRateLimiter, registrationRateLimiter, publicRegistrationIpLimiter,
-  publicRegistrationGlobalLimiter } = require("../../middleware/rateLimit.middleware");
-const { registrationMode, registerShop } = require("./registration.service");
+  publicRegistrationGlobalLimiter, registrationVerificationLimiter } = require("../../middleware/rateLimit.middleware");
+const { registrationMode, requiresRegistrationEmail, normalizeEmail, registerShop } = require("./registration.service");
+const { requestCode } = require("./registrationOtp");
 
 const router = express.Router();
 
@@ -20,28 +21,50 @@ const isLoopback = address => address === "::1" || /^(?:::ffff:)?127(?:\.\d{1,3}
 function getRegistrationMode(req, res, next) {
   res.set("Cache-Control", "no-store");
   const mode = registrationMode();
-  res.locals.registrationMode = mode === "public" &&
+  res.locals.registrationMode = mode === "public" && process.env.NODE_ENV !== "production" &&
     (!isLoopback(req.socket.remoteAddress) || !isLoopback(req.socket.localAddress)) ? "disabled" : mode;
+  res.locals.requiresEmailVerification = res.locals.registrationMode === "public" && requiresRegistrationEmail();
   next();
+}
+
+function limitPublicSignup(req, res, next) {
+  return publicRegistrationIpLimiter(req, res, error => error ? next(error) : publicRegistrationGlobalLimiter(req, res, next));
 }
 
 router.head("/register", getRegistrationMode, (req, res) => res.sendStatus(
   res.locals.registrationMode === "disabled" ? 404 : 204));
 router.get("/register", getRegistrationMode, (req, res) => sendSuccess(
-  res, 200, "Shop registration mode", { mode: res.locals.registrationMode }));
+  res, 200, "Shop registration mode", { mode: res.locals.registrationMode,
+    requiresEmailVerification: res.locals.requiresEmailVerification }));
+router.post("/register/code", getRegistrationMode, (req, res, next) => {
+  if (!res.locals.requiresEmailVerification) return next(new AppError("Email verification is unavailable.", 404));
+  return limitPublicSignup(req, res, next);
+}, async (req, res) => {
+  if (!req.body || Object.keys(req.body).some(key => key !== "email")) {
+    throw new AppError("Enter a valid email address.", 400);
+  }
+  const challenge = await requestCode(normalizeEmail(req.body.email));
+  return sendSuccess(res, 202, "If delivery is available, check your email for the code.", challenge);
+});
 router.post("/register", getRegistrationMode, (req, res, next) => {
   const mode = res.locals.registrationMode;
   if (mode === "disabled") return next(new AppError("Shop registration is unavailable.", 404));
   if (mode === "invite") return registrationRateLimiter(req, res, next);
-  return publicRegistrationIpLimiter(req, res, error => {
-    if (error) return next(error);
-    return publicRegistrationGlobalLimiter(req, res, next);
-  });
+  return res.locals.requiresEmailVerification ? registrationVerificationLimiter(req, res, next) : limitPublicSignup(req, res, next);
 }, async (req, res, next) => {
+  const verifyEmail = res.locals.requiresEmailVerification;
   try {
-    await registerShop(req.body, res.locals.registrationMode);
-    return sendSuccess(res, 201, "Shop registered. Sign in to finish setup.", null);
+    if (verifyEmail) {
+      const { challengeId, otp, ...body } = req.body ?? {};
+      await registerShop(body, "public", { challengeId, otp });
+    } else {
+      await registerShop(req.body, res.locals.registrationMode);
+    }
+    return sendSuccess(res, 201, verifyEmail ? "Email confirmed. Continue to sign in." : "Shop registered. Sign in to finish setup.", null);
   } catch (error) {
+    if (verifyEmail && error.statusCode === 409) {
+      return sendSuccess(res, 201, "Email confirmed. Continue to sign in.", null);
+    }
     if (isDatabaseUnavailable(error)) return next(new AppError("Registration is temporarily unavailable.", 503));
     return next(error);
   }

@@ -5,8 +5,11 @@ import type { ApiResponse, Shop, AuthSession } from "../../../types";
 export const useShopRegistrationMode = () => useQuery({
   queryKey: ["shop-registration-mode"],
   queryFn: async () => {
-    const { data } = await apiClient.get<ApiResponse<{ mode: "disabled" | "invite" | "public" }>>("/auth/register");
-    return data.data.mode;
+    const { data } = await apiClient.get<ApiResponse<{
+      mode: "disabled" | "invite" | "public";
+      requiresEmailVerification: boolean;
+    }>>("/auth/register");
+    return data.data;
   },
   retry: false,
   refetchOnWindowFocus: true,

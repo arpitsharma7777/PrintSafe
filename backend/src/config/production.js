@@ -21,9 +21,11 @@ function validateProduction(settings) {
     const value = settings[name];
     requireSetting(name, value === undefined || (/^[1-9]\d*$/.test(value) && Number(value) <= maximum));
   }
-  requireSetting("PRINT_EXECUTION_MODE", settings.PRINT_EXECUTION_MODE === "disabled" ||
+  requireSetting("PRINT_EXECUTION_MODE", ["disabled", "browser"].includes(settings.PRINT_EXECUTION_MODE) ||
     (process.platform === "win32" && settings.PRINT_EXECUTION_MODE === "windows-local"));
-  requireSetting("SHOP_REGISTRATION_MODE", ["invite", "disabled"].includes(settings.SHOP_REGISTRATION_MODE));
+  requireSetting("SHOP_REGISTRATION_MODE", ["invite", "disabled"].includes(settings.SHOP_REGISTRATION_MODE) ||
+    (settings.SHOP_REGISTRATION_MODE === "public" && settings.PRINTSAFE_CLOUD_PROFILE === "synthetic" &&
+      settings.PRINTSAFE_STORAGE_DRIVER === "s3" && settings.REGISTRATION_EMAIL_PROVIDER === "brevo"));
   requireSetting("SEED_DEMO_OPERATOR", settings.SEED_DEMO_OPERATOR !== "true");
   if (require("./storage").storageConfig(settings).driver === "s3") {
     requireSetting("DATABASE_TLS_REQUIRED", settings.DATABASE_TLS_REQUIRED === "true");

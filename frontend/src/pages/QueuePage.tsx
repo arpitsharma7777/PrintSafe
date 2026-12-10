@@ -53,6 +53,7 @@ export const QueuePage: React.FC = () => {
   const { data: inventory } = usePrinters();
   const printers = inventory?.printers ?? [];
   const canPrint = inventory?.printingEnabled === true && printers.length > 0;
+  const browserPrinting = inventory?.browserPrintingEnabled === true;
 
   const [search, setSearch] = useSearchParams();
   const view = search.get("view");
@@ -258,7 +259,7 @@ export const QueuePage: React.FC = () => {
               )}
             </div>
 
-            <div className="flex min-w-0 items-center gap-2 sm:pl-4 sm:border-l">
+            {browserPrinting ? <span className="text-xs text-slate-500 sm:pl-4">Browser printing</span> : <div className="flex min-w-0 items-center gap-2 sm:pl-4 sm:border-l">
               <label
                 htmlFor="printer-select"
                 className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider"
@@ -281,7 +282,7 @@ export const QueuePage: React.FC = () => {
                   ))
                 )}
               </select>
-            </div>
+            </div>}
           </div>
 
           <div className="flex items-center gap-4">
@@ -327,6 +328,7 @@ export const QueuePage: React.FC = () => {
                 <JobTable
                   jobs={jobs}
                   onPrint={canPrint ? handlePrint : undefined}
+                  browserPrinting={browserPrinting}
                   onDelete={handleDelete}
                   isActionLoading={isActionLoading}
                   activePrintingId={printMutation.isPending ? printMutation.variables?.jobId : null}
@@ -337,6 +339,7 @@ export const QueuePage: React.FC = () => {
                     <PdfPreviewDialog
                       jobs={jobs}
                       onPrint={canPrint ? handlePrint : undefined}
+                      browserPrinting={browserPrinting}
                       onDelete={handleDelete}
                       isActionLoading={isActionLoading}
                     />
@@ -398,6 +401,7 @@ export const QueuePage: React.FC = () => {
               shop={shop}
               printers={printers}
               cloudDisabled={inventory?.printingEnabled === false}
+              browserPrinting={browserPrinting}
               selectedPrinter={effectivePrinter}
               onPrinterChange={handlePrinterChange}
               onSetupComplete={() => setSearch({})}

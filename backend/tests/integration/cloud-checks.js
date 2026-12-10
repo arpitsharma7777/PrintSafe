@@ -23,6 +23,8 @@ function reportFailure(error) {
 process.on("uncaughtExceptionMonitor", reportFailure);
 
 async function main() {
+  const registrationOtp = process.argv[2] === "--registration-otp" ? require("./registration-otp-checks") : undefined;
+  const browserPrint = process.argv[2] === "--browser-print" || Boolean(registrationOtp);
   await identifyTempDirectory(process.cwd());
   const pg = new URL(process.env.DATABASE_URL);
   const redis = new URL(process.env.REDIS_URL);
@@ -100,12 +102,13 @@ async function main() {
   Object.assign(process.env, {
     NODE_ENV: "production", LOG_LEVEL: "silent", PRINTSAFE_CLOUD_PROFILE: "synthetic",
     PRINTSAFE_STORAGE_DRIVER: "s3", CLOUD_ADMISSIONS_ENABLED: "true",
-    PRINT_EXECUTION_MODE: "disabled", SHOP_REGISTRATION_MODE: "invite",
+    PRINT_EXECUTION_MODE: browserPrint ? "browser" : "disabled", SHOP_REGISTRATION_MODE: "invite",
     S3_ENDPOINT: "https://127.0.0.1:" + endpoint.address().port,
     S3_BUCKET: bucket, S3_REGION: "fixture", S3_ACCESS_KEY_ID: randomBytes(12).toString("hex"),
     S3_SECRET_ACCESS_KEY: randomBytes(24).toString("hex"),
     REDIS_URL: redisTlsUrl.href,
   });
+  const mockBrevo = registrationOtp?.mockBrevo();
   objects.set("printsafe-private-probe.pdf", { bytes: Buffer.from("canary"), etag: '"fixture"', digest: "probe", upload: "probe" });
   const pool = require("../../src/config/db");
   const cache = require("../../src/config/redis");
@@ -165,6 +168,16 @@ async function main() {
     };
     const lookup = async id => (await pool.query("SELECT * FROM document_objects WHERE session_id=$1 ORDER BY due_at", [id])).rows[0];
     const readyAt = (id) => pool.query("UPDATE document_objects SET due_at=clock_timestamp()-interval '1 second' WHERE session_id=$1", [id]);
+
+    if (browserPrint) {
+      const { verifyBrowserPrint } = require("./browser-print-checks");
+      stage = "browser printing and operator confirmation";
+      denyBucket = false;
+      await reconcile();
+      const owner = registrationOtp ? await registrationOtp.verifyRegistrationOtp({ request, json, pool, cache, mockBrevo }) : undefined;
+      await verifyBrowserPrint({ request, json, shop, session, post, pool, pdf, expireSession, lookup, owner });
+      return;
+    }
 
     stage = "readiness and script reload";
     await reconcile();
