@@ -36,5 +36,18 @@ http.Server.prototype.listen = function (port, callback) {
 };
 
 diagnose("fixture-entry-loading-started");
-require(path.join(process.cwd(), "auth-backend", "src", "server.js"));
+const fixtureSource = path.join(process.cwd(), "auth-backend", "src");
+if (process.env.NODE_ENV === "production") {
+  // The rotated-key check exercises production HTTP cookies on the Windows test host.
+  // The full production entry point requires a dedicated Linux document mount.
+  const { createServerLifecycle } = require(path.join(fixtureSource, "serverLifecycle"));
+  const lifecycle = createServerLifecycle({
+    env: { port: 0, nodeEnv: "test" },
+    startCleanupWorker: () => ({ stop() {}, async drain() {} }),
+  });
+  process.once("SIGTERM", () => void lifecycle.shutdown("fixture finished"));
+  lifecycle.start().catch(() => lifecycle.shutdown("fixture failed", { exitCode: 1 }));
+} else {
+  require(path.join(fixtureSource, "server.js"));
+}
 diagnose("fixture-entry-loading-completed");

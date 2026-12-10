@@ -32,6 +32,7 @@ export interface Shop {
   is_active: boolean;
   settings?: {
     preferredPrinter?: string | null;
+    onboardingPending?: boolean;
     [key: string]: unknown;
   };
   created_at?: string;

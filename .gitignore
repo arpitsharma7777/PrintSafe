@@ -1,13 +1,54 @@
-context/
-backend/uploads/
+# Dependencies, builds and diagnostics
 node_modules/
-.env
-frontend/.env
-backend/.env
-*.log
 dist/
-large_test.pdf
-temp_valid_dummy.pdf
-abc-digital-prints-qr.png
-artifact_link/
+dist-ssr/
+coverage/
+.vite/
+*.tsbuildinfo
+*.log
+npm-debug.log*
+*.dmp
 
+# Private runtime settings, credentials and backups
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+*.key
+*.pem
+*.p12
+*.pfx
+*.dump
+*.sql.gz
+*.sqlite
+*.sqlite3
+*.bak
+/backup/
+/backups/
+/secrets/
+/backend/backups/
+
+# Private documents and local output
+/uploads/
+/backend/uploads/
+*.pdf
+*.spl
+*.shd
+/printsafe-test-*/
+/playwright-report/
+/test-results/
+/frontend/playwright-report/
+/frontend/test-results/
+/abc-digital-prints-qr.png
+/artifact_link/
+/context/
+
+# Machine-specific tooling
+/.codex/
+/.agents/
+/.idea/
+/.vscode/*
+!/.vscode/extensions.json
+.DS_Store
+Thumbs.db

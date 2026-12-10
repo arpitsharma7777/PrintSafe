@@ -21,7 +21,7 @@ const pdfDocumentOptions = { wasmUrl: "/wasm/" };
 
 interface PdfPreviewDialogProps {
   jobs: Job[];
-  onPrint: (jobId: string, options: PrintOptions) => void;
+  onPrint?: (jobId: string, options: PrintOptions) => void;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
 }
@@ -43,7 +43,7 @@ function validateCustomRange(range: string, pageCount: number | null) {
 
 const PreviewBody: React.FC<{
   job: Job;
-  onPrint: (jobId: string, options: PrintOptions) => void;
+  onPrint?: (jobId: string, options: PrintOptions) => void;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
   onClose: () => void;
@@ -106,6 +106,7 @@ const PreviewBody: React.FC<{
       range = String(currentPage);
     }
 
+    if (!onPrint) return;
     onPrint(job.id, { copies, pageRange: range });
     onClose();
   };
@@ -301,7 +302,7 @@ const PreviewBody: React.FC<{
           <div className="flex flex-col gap-2 border-t pt-4">
             <Button
               onClick={handlePrintConfirm}
-              disabled={isActionLoading}
+              disabled={!onPrint || isActionLoading}
               className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 rounded-lg text-xs shadow-sm flex items-center justify-center gap-1.5"
             >
               Confirm Print

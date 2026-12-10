@@ -94,6 +94,9 @@ const fileExists = async (filePath) => {
 };
 
 const printJob = async (jobId, { printerName, copies, pageRange, operatorShopId } = {}) => {
+  if (!require("../../config/printExecution").printingEnabled) {
+    throw new AppError("Physical printing is disabled on this service.", 403);
+  }
   if (typeof printerName !== "string" || !printerName.trim() || printerName.length > 255 || printerName.includes("\0")) {
     throw new AppError("Printer selection is required", 400);
   }

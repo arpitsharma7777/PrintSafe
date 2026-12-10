@@ -1,4 +1,5 @@
-const ptp = require("pdf-to-printer");
+const { printingEnabled } = require("../../config/printExecution");
+const AppError = require("../../utils/AppError");
 const logger = require("../../utils/logger");
 const { printerKey, shopPrinterKeys } = require("../../config/shopPrinterPolicy");
 
@@ -13,6 +14,7 @@ const CACHE_TTL_MS = 30000; // 30 seconds caching
  * @returns {Promise<Array<{ name: string, status: string }>>}
  */
 const getAvailablePrinters = async () => {
+  if (!printingEnabled) return [];
   const now = Date.now();
   if (cachedPrinters && (now - cacheTimestamp < CACHE_TTL_MS)) {
     logger.debug("Returning cached printers list");
@@ -21,7 +23,7 @@ const getAvailablePrinters = async () => {
 
   try {
     logger.info("Querying system print spooler for available printers...");
-    const rawPrinters = await ptp.getPrinters();
+    const rawPrinters = await require("pdf-to-printer").getPrinters();
     
     // Map raw printers to simple structure
     const mappedPrinters = rawPrinters.map(p => ({
@@ -46,8 +48,9 @@ const getAvailablePrinters = async () => {
  * @returns {Promise<any>}
  */
 const printPdf = async (filePath, printerName) => {
+  if (!printingEnabled) throw new AppError("Physical printing is disabled on this service.", 403);
   logger.info({ filePath, printerName }, "Initiating pdf-to-printer execution...");
-  return await ptp.print(filePath, {
+  return await require("pdf-to-printer").print(filePath, {
     printer: printerName,
     silent: true
   });

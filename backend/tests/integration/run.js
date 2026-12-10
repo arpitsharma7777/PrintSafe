@@ -167,7 +167,7 @@ async function reportStartupHealth(docker, { project, owner }, log) {
   }
 }
 
-async function runIntegration(signal, { source = process.env, exec = execute, log = console.log, auth = false, uploadLifecycle = false } = {}) {
+async function runIntegration(signal, { source = process.env, exec = execute, log = console.log, auth = false, uploadLifecycle = false, registration = false } = {}) {
   const { context, endpoint, env, docker } = await selectDocker(source, exec);
   signal.throwIfAborted();
   const workspace = await createTempDirectory();
@@ -248,10 +248,11 @@ async function runIntegration(signal, { source = process.env, exec = execute, lo
     const redis = { REDIS_URL: `redis://:${redisPassword}@127.0.0.1:${redisPort}` };
     log(await stage(checkScript, ["redis"], redis, "Redis authenticated PING"));
     signal.throwIfAborted();
-    if (auth || uploadLifecycle) {
+    if (auth || uploadLifecycle || registration) {
       const jwt = { JWT_SECRET: randomBytes(32).toString("hex"), JWT_EXPIRES_IN: "2m" };
+      const stageName = registration ? "registration-checks.js" : uploadLifecycle ? "upload-lifecycle-checks.js" : "auth-checks.js";
       log(await runAuthStage({ cwd: directory, signal, log,
-        ...(uploadLifecycle ? { stageFile: path.join(__dirname, "upload-lifecycle-checks.js") } : {}),
+        stageFile: path.join(__dirname, stageName),
         env: { ...childEnvironment(source), NODE_ENV: "test", ...pg, ...redis, ...jwt },
         onFixture: ({ pid, port }) => log(`Auth fixture listening on 127.0.0.1:${port} (PID ${pid}).`),
       }));
@@ -303,8 +304,9 @@ if (require.main === module) {
   withSignals(async signal => {
     if (args.length === 0) return runIntegration(signal);
     if (args.length === 1 && args[0] === "--auth") return runIntegration(signal, { auth: true });
+    if (args.length === 1 && args[0] === "--registration") return runIntegration(signal, { registration: true });
     if (args.length === 1 && args[0] === "--upload-lifecycle") return runIntegration(signal, { uploadLifecycle: true });
-    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --upload-lifecycle | --recover <absolute-recovery-directory>]");
+    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --registration | --upload-lifecycle | --recover <absolute-recovery-directory>]");
     signal.throwIfAborted();
     await recover(args[1]);
     signal.throwIfAborted();

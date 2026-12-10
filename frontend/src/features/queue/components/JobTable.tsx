@@ -8,7 +8,7 @@ import { FileQuestion } from "lucide-react";
 
 interface JobTableProps {
   jobs: Job[];
-  onPrint: (jobId: string, options: PrintOptions) => void;
+  onPrint?: (jobId: string, options: PrintOptions) => void;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
   activePrintingId?: string | null;

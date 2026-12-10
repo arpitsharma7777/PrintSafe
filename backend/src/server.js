@@ -2,6 +2,7 @@ require("dotenv").config({ quiet: true });
 
 try {
   require("./config/auth").getAuthConfig();
+  require("./config/production").validateProduction(process.env);
 } catch (error) {
   console.error(`Authentication configuration error: ${error.message}`);
   process.exit(1);

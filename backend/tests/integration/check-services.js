@@ -117,12 +117,28 @@ async function verifyPurgeUpgrade(client, filenames) {
     assert.ok(filenames.includes(queueMigration));
     await client.query(await fs.readFile(path.join(migrations, queueMigration), "utf8"));
     await verifyQueueIndexes(client);
+    const registrationMigration = filenames.find(file => file.startsWith("010_"));
+    assert.ok(registrationMigration);
+    const registrationSql = await fs.readFile(path.join(migrations, registrationMigration), "utf8");
+    await client.query("SAVEPOINT normalized_email_conflict");
+    await client.query("INSERT INTO operators (shop_id, email, password_hash) VALUES ($1, $2, 'legacy')",
+      [shop.id, " UPGRADE-FIXTURE@PrintSafe.Test\t"]);
+    await assert.rejects(client.query(registrationSql), /Resolve duplicate normalized operator emails/);
+    await client.query("ROLLBACK TO SAVEPOINT normalized_email_conflict");
+    await client.query(registrationSql);
+    const { rows: [preserved] } = await client.query("SELECT email, password_hash FROM operators WHERE id = $1", [operator.id]);
+    assert.deepEqual(preserved, { email: "upgrade-fixture@printsafe.test", password_hash: "unused" });
+    await client.query("SAVEPOINT unique_normalized_email");
+    await assert.rejects(client.query("INSERT INTO operators (shop_id, email, password_hash) VALUES ($1, $2, 'duplicate')",
+      [shop.id, " UPGRADE-FIXTURE@PrintSafe.Test\t"]), { code: "23505" });
+    await client.query("ROLLBACK TO SAVEPOINT unique_normalized_email");
   } finally {
     await client.query("ROLLBACK");
   }
   process.stdout.write("PostgreSQL: disposable 001 through 005 upgrade preserved synthetic records; both schemas accepted 17 valid row transitions and rejected 20 invalid combinations.\n");
   process.stdout.write("PostgreSQL: disposable 006 to 007 upgrade preserved the synthetic operator and verified revocation schema.\n");
   process.stdout.write("PostgreSQL: disposable 007 to 008 upgrade preserved jobs and verified print attempt constraints.\n");
+  process.stdout.write("PostgreSQL: disposable 009 to 010 upgrade preserved credentials, rejected legacy conflicts, and enforced normalized uniqueness.\n");
 }
 
 async function verifyPrintAttemptSchema(client) {
@@ -225,6 +241,10 @@ async function checkPostgres(stage) {
     await verifyRevocationSchema(client);
     await verifyPrintAttemptSchema(client);
     await verifyQueueIndexes(client);
+    const { rows: [registration] } = await client.query(
+      "SELECT to_regclass('public.shop_registration_invites') IS NOT NULL AS invites, " +
+      "to_regclass('public.operators_normalized_email_uidx') IS NOT NULL AS email_index");
+    assert.deepEqual(registration, { invites: true, email_index: true });
     await client.query("BEGIN");
     try { await verifyPurgeStates(client); }
     finally { await client.query("ROLLBACK"); }

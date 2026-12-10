@@ -10,7 +10,7 @@ router.get("/", requireAuth, printerRateLimiter, async (req, res, next) => {
   try {
     const printers = await getShopPrinters(req.operator.shop_id);
     return sendSuccess(res, 200, "Printers retrieved successfully", {
-      printers
+      printers, printingEnabled: require("../../config/printExecution").printingEnabled
     });
   } catch (error) {
     return next(error);

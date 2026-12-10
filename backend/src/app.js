@@ -20,6 +20,15 @@ const printerRoutes = require("./modules/printer/printer.routes");
 const authRoutes = require("./modules/auth/auth.routes");
 
 const app = express();
+if (process.env.NODE_ENV === "production") {
+  app.disable("x-powered-by");
+  app.use((req, res, next) => {
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Referrer-Policy", "no-referrer");
+    res.set("X-Frame-Options", "SAMEORIGIN");
+    next();
+  });
+}
 
 app.use(pinoHttp({
   logger,
@@ -51,6 +60,21 @@ app.use("/api/jobs", jobRoutes);
 app.use("/api/printers", printerRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/health", healthRoutes);
+
+if (process.env.NODE_ENV === "production") {
+  const path = require("node:path");
+  const dist = require("./config/production").frontendDist;
+  for (const name of ["assets", "wasm"]) {
+    app.use("/" + name, express.static(path.join(dist, name), { index: false, redirect: false }));
+  }
+  for (const name of ["favicon.svg", "icons.svg"]) {
+    app.get("/" + name, (req, res) => res.sendFile(path.join(dist, name)));
+  }
+  app.get(/^\/(?:login|register|expired|error|dashboard(?:\/[\w-]+)?|(?:session|status)\/[\w-]+)?\/?$/, (req, res) => {
+    res.setHeader("Cache-Control", "no-cache");
+    res.sendFile(path.join(dist, "index.html"));
+  });
+}
 
 app.use(notFound);
 app.use(errorHandler);

@@ -8,6 +8,8 @@ const { loadFakePrinter } = require("./integration/fixtures");
 test("shop mutations and history use the authenticated canonical shop", async t => {
   process.env.JWT_SECRET = randomBytes(32).toString("hex");
   process.env.JWT_EXPIRES_IN = "2m";
+  const own = { id: randomUUID(), slug: randomUUID() };
+  process.env.SHOP_PRINTER_ALLOWLIST = JSON.stringify({ [own.id]: ["Fixture adapter"] });
   const pool = require("../src/config/db");
   const { signOperatorToken } = require("../src/config/auth");
   loadFakePrinter();
@@ -16,7 +18,6 @@ test("shop mutations and history use the authenticated canonical shop", async t 
   await once(server, "listening");
   t.after(() => new Promise(resolve => server.close(resolve)));
   const url = `http://127.0.0.1:${server.address().port}`;
-  const own = { id: randomUUID(), slug: randomUUID() };
   const foreign = { id: randomUUID(), slug: "fixture-other-shop" };
   const operator = { id: randomUUID(), shop_id: own.id, is_active: true };
   const token = signOperatorToken(operator.id);
@@ -63,6 +64,10 @@ test("shop mutations and history use the authenticated canonical shop", async t 
     [own.id, "Fixture", null, null],
     [own.id, JSON.stringify({ preferredPrinter: "Fixture adapter" })],
   ]);
+  assert.equal((await request(`/api/shops/${own.slug}/settings`, {
+    method: "PATCH", body: JSON.stringify({ preferredPrinter: "Other printer" }),
+  })).status, 400);
+  assert.equal(writes.length, 2);
 
   for (const selection of ["", `?shopId=${own.id.toUpperCase()}&shopSlug=${own.slug}`]) {
     const result = await request(`/api/jobs/history${selection}`);

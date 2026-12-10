@@ -2,6 +2,7 @@ const express = require("express");
 const QRCode = require("qrcode");
 const { getShopById, getShopBySlug, updateShopProfile, updateShopSettings } = require("./shop.service");
 const publicShop = require("./publicShop");
+const { printerKey, shopPrinterKeys } = require("../../config/shopPrinterPolicy");
 const { createSession } = require("../session/session.service");
 const { createCancellationGrant } = require("../session/cancellationGrant");
 const { requireAuth, requireShopSlugAccess } = require("../../middleware/auth.middleware");
@@ -101,7 +102,7 @@ router.patch("/:shopSlug/profile", requireAuth, requireShopSlugAccess, async (re
 
 router.patch("/:shopSlug/settings", requireAuth, requireShopSlugAccess, async (req, res, next) => {
   try {
-    const { preferredPrinter } = req.body || {};
+    const { preferredPrinter, completeOnboarding } = req.body || {};
 
     const settingsPatch = {};
     if (preferredPrinter !== undefined) {
@@ -111,7 +112,14 @@ router.patch("/:shopSlug/settings", requireAuth, requireShopSlugAccess, async (r
       if (typeof preferredPrinter === "string" && preferredPrinter.length > 255) {
         throw new AppError("preferredPrinter is too long", 400);
       }
+      if (typeof preferredPrinter === "string" && !shopPrinterKeys(req.shop.id)?.has(printerKey(preferredPrinter))) {
+        throw new AppError("Choose a printer authorized for this shop.", 400);
+      }
       settingsPatch.preferredPrinter = preferredPrinter;
+    }
+    if (completeOnboarding !== undefined) {
+      if (completeOnboarding !== true) throw new AppError("Invalid setup completion value.", 400);
+      settingsPatch.onboardingPending = false;
     }
 
     const shop = await updateShopSettings(req.shop.id, settingsPatch);

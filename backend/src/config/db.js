@@ -5,7 +5,7 @@ const logger = require("../utils/logger");
 
 const pool = new Pool({
   connectionString: env.databaseUrl,
-  connectionTimeoutMillis: 5000,
+  connectionTimeoutMillis: env.nodeEnv === "production" ? 2000 : 5000,
 });
 
 pool.on("error", (error) => {

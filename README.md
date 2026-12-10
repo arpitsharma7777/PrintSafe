@@ -87,6 +87,41 @@ The integration passes require a local Docker Engine and Compose with the cached
 | `/session/:sessionId` | Customer | Upload + file list |
 | `/status/:jobId` | Public | Live job status |
 
+## Invite a shop owner
+
+Shop registration is closed by default. Before enabling the pilot, back up the target database, review any case- or whitespace-equivalent operator emails, and apply migration `010_shop_registration_invites.sql` with `npm.cmd run db:migrate` from `backend`. The migration stops if existing operator emails collide after normalization. Resolve the conflicting identities with the affected operators before retrying. The migration keeps existing emails, hashes, and shop assignments.
+
+Set `SHOP_REGISTRATION_MODE=invite` in the backend environment and restart the backend. An explicit mode overrides `SHOP_REGISTRATION_ENABLED`. When the mode is omitted, the legacy flag `true` selects invite mode. An unset flag, `disabled`, or an invalid explicit mode closes registration. `SHOP_INVITATION_TTL_HOURS` defaults to `24` and accepts whole hours from `1` to `168`. Changes affect newly issued invitations. The frontend reads the effective mode through `GET /api/auth/register`. Existing operator login works while registration is closed.
+
+Run the invitation commands from `backend` with the intended `DATABASE_URL`. Use a new output file in a private directory with an administrator-only ACL on Windows. The CLI creates files exclusively and requests mode `0600` on POSIX.
+
+```powershell
+node db/shop-invites.js create owner@example.com --out 'C:\Private\shop-invitation.txt'
+node db/shop-invites.js list
+node db/shop-invites.js revoke '<invitation-id>'
+```
+
+The receipt shows the invite ID and expiry. The list shows at most the latest 100 IDs and timestamps. Share the code directly from the private file with the intended owner, then remove the file. Sending a code to an invited owner does not establish email ownership. Expired, revoked, redeemed, and email-mismatched codes all receive the same rejection. Registration allows five attempts per source IP in 15 minutes. Redis shares the count across instances, with the existing per-process fallback during Redis outages.
+
+The owner enters the code, name, shop name, email, and password at `/register` and signs in through the normal login page. Setup opens the existing shop settings. The owner can save profile details and finish setup while printer assignment is pending. A host administrator must add printer assignments to `SHOP_PRINTER_ALLOWLIST` for the new shop UUID and restart the backend. Shop operators can only save authorized printer preferences. Their public QR link works without an operator account.
+
+`POST /api/auth/register` accepts `invitationCode`, `ownerName`, `shopName`, `email`, and `password`. The pilot accepts ASCII email addresses and Unicode owner and shop names. Passwords require at least 12 characters and at most 72 UTF-8 bytes. The browser confirms the password before submission. Success returns HTTP 201, and the owner signs in through the regular login page.
+
+To roll back enrollment, set `SHOP_REGISTRATION_MODE=disabled` and restart the backend. Before reverting to the invite-only release, also set the legacy `SHOP_REGISTRATION_ENABLED=false`. Keep migration 010 and its uniqueness index in place so previously created shops and accounts can still sign in. Revoke unused invitations if their access should end and remove any remaining invite files.
+
+### Local public registration
+
+For a controlled local pilot, run the backend on a loopback interface with PostgreSQL at migration 010 and Redis available. Set the following in `backend/.env` and restart the backend.
+
+```dotenv
+NODE_ENV=development
+SHOP_REGISTRATION_MODE=public
+```
+
+Public mode accepts the same registration fields without `invitationCode`. Owners sign in normally and can set up their shop while a printer assignment is pending. The backend accepts public signup only when both ends of the socket are loopback addresses and `NODE_ENV` is explicitly `development` or `test`. Keep the pilot off tunnels and reverse proxies that could relay outside traffic over loopback.
+
+Public signup allows five attempts per IP in 15 minutes and 20 attempts shared across the Redis instance in 24 hours. Both checks run before password hashing. Registration returns a temporary-unavailability response if Redis cannot enforce the limits. Counters constrain creation within a window. They are neither a lifetime shop quota nor durable across loss of Redis state. Email ownership is unverified. Email verification and stronger abuse controls, including durable quotas and monitoring, are prerequisites for unrestricted internet-facing registration. [Mode design and verification](docs/shop-registration-modes.md)
+
 ## API Highlights
 
 - `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`

@@ -4,7 +4,78 @@ const { checkRedisHealth } = require("../../config/redis");
 
 const router = express.Router();
 
+const { readdirSync } = require("node:fs");
+const path = require("node:path");
+let migrations;
+const { verifyPrivateStorage } = require("../jobs/fileStorage");
+
+async function productionDatabaseReady() {
+  migrations ??= readdirSync(path.join(__dirname, "../../../db/migrations")).filter(f => f.endsWith(".sql")).sort();
+  const client = await pool.connect();
+  let discard = false;
+  try {
+    // Referencing the columns also checks that the runtime search path and privileges work.
+    const { rows } = await client.query({
+      text: `WITH schema_probe AS (
+        SELECT FROM
+          (SELECT id, shop_id, status, expires_at, closed_at, created_at, updated_at FROM sessions) s,
+          (SELECT id, session_id, original_filename, storage_key, mime_type, file_size_bytes, page_count,
+                  status, printed_at, deleted_at, failed_at, failure_reason, created_at, updated_at FROM jobs) j,
+          (SELECT id, name, slug, phone, address, is_active, settings, created_at, updated_at FROM shops) sh,
+          (SELECT id, shop_id, email, password_hash, name, is_active, created_at, updated_at FROM operators) o,
+          (SELECT artifact_kind, artifact_key, session_id, job_id, state, last_outcome, error_code,
+                  attempt_count, file_identity, next_attempt_at, lease_token, lease_expires_at, created_at,
+                  updated_at, completed_at FROM document_purges) d,
+          (SELECT id, job_id, printer_key, printer_name, requested_copies, page_range, accepted_copies,
+                  in_flight_copy, state, started_at, updated_at, released_at FROM print_attempts) p,
+          (SELECT token_digest, expires_at FROM operator_session_revocations) r,
+          (SELECT id, code_digest, email, created_at, expires_at, revoked_at, redeemed_at FROM shop_registration_invites) i
+        LIMIT 0
+      ) SELECT filename FROM schema_migrations WHERE NOT EXISTS (SELECT FROM schema_probe)
+          AND (SELECT count(*) FROM pg_index WHERE indisunique AND indisvalid AND indexrelid IN
+               (to_regclass('operators_normalized_email_uidx'), to_regclass('print_attempts_one_unresolved_job_idx'),
+                to_regclass('print_attempts_one_printer_owner_idx'))) = 3`,
+      query_timeout: 1500,
+    });
+    const names = rows.map(row => row.filename).sort();
+    return names.length === migrations.length && names.every((name, i) => name === migrations[i]);
+  } catch {
+    discard = true;
+    return false;
+  } finally {
+    client.release(discard);
+  }
+}
+
+let inFlight;
+function productionCheck() {
+  if (!inFlight) {
+    inFlight = Promise.all([
+      productionDatabaseReady().catch(() => false),
+      checkRedisHealth().then(result => result.status === "UP", () => false),
+      verifyPrivateStorage().then(() => true, () => false),
+    ]).finally(() => { inFlight = undefined; });
+  }
+  return inFlight;
+}
+
+router.get("/live", (req, res) => res.sendStatus(200));
+
 router.get("/", async (req, res) => {
+  if (process.env.NODE_ENV === "production") {
+    let timer;
+    try {
+      const [database, redis, storage] = await Promise.race([
+        productionCheck(),
+        new Promise(resolve => { timer = setTimeout(() => resolve([]), 4000); }),
+      ]);
+      const ready = Boolean(database && redis && storage);
+      const status = up => ({ status: up ? "UP" : "DOWN" });
+      return res.status(ready ? 200 : 503).set("Cache-Control", "no-store").json({
+        success: ready, data: { ...status(ready), database: status(database), redis: status(redis), storage: status(storage) },
+      });
+    } finally { clearTimeout(timer); }
+  }
   let dbStatus = "DOWN";
   let dbLatency = null;
 

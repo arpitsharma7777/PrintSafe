@@ -9,9 +9,43 @@ const env = require("../../config/env");
 const { getAuthConfig } = require("../../config/auth");
 const logger = require("../../utils/logger");
 const AppError = require("../../utils/AppError");
-const { loginRateLimiter } = require("../../middleware/rateLimit.middleware");
+const { loginRateLimiter, registrationRateLimiter, publicRegistrationIpLimiter,
+  publicRegistrationGlobalLimiter } = require("../../middleware/rateLimit.middleware");
+const { registrationMode, registerShop } = require("./registration.service");
 
 const router = express.Router();
+
+const isLoopback = address => address === "::1" || /^(?:::ffff:)?127(?:\.\d{1,3}){3}$/.test(address);
+
+function getRegistrationMode(req, res, next) {
+  res.set("Cache-Control", "no-store");
+  const mode = registrationMode();
+  res.locals.registrationMode = mode === "public" &&
+    (!isLoopback(req.socket.remoteAddress) || !isLoopback(req.socket.localAddress)) ? "disabled" : mode;
+  next();
+}
+
+router.head("/register", getRegistrationMode, (req, res) => res.sendStatus(
+  res.locals.registrationMode === "disabled" ? 404 : 204));
+router.get("/register", getRegistrationMode, (req, res) => sendSuccess(
+  res, 200, "Shop registration mode", { mode: res.locals.registrationMode }));
+router.post("/register", getRegistrationMode, (req, res, next) => {
+  const mode = res.locals.registrationMode;
+  if (mode === "disabled") return next(new AppError("Shop registration is unavailable.", 404));
+  if (mode === "invite") return registrationRateLimiter(req, res, next);
+  return publicRegistrationIpLimiter(req, res, error => {
+    if (error) return next(error);
+    return publicRegistrationGlobalLimiter(req, res, next);
+  });
+}, async (req, res, next) => {
+  try {
+    await registerShop(req.body, res.locals.registrationMode);
+    return sendSuccess(res, 201, "Shop registered. Sign in to finish setup.", null);
+  } catch (error) {
+    if (isDatabaseUnavailable(error)) return next(new AppError("Registration is temporarily unavailable.", 503));
+    return next(error);
+  }
+});
 
 const cookieOptions = () => {
   const isProd = env.nodeEnv === "production";

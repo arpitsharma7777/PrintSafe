@@ -2,6 +2,16 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../../lib/apiClient";
 import type { ApiResponse, Shop, AuthSession } from "../../../types";
 
+export const useShopRegistrationMode = () => useQuery({
+  queryKey: ["shop-registration-mode"],
+  queryFn: async () => {
+    const { data } = await apiClient.get<ApiResponse<{ mode: "disabled" | "invite" | "public" }>>("/auth/register");
+    return data.data.mode;
+  },
+  retry: false,
+  refetchOnWindowFocus: true,
+});
+
 export const useShopProfile = (shopSlug: string | undefined) => {
   return useQuery<Shop>({
     queryKey: ["shop", shopSlug],
@@ -38,7 +48,7 @@ export const useUpdateShopProfile = (shopSlug: string | undefined) => {
 export const useUpdateShopSettings = (shopSlug: string | undefined) => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (payload: { preferredPrinter?: string | null }) => {
+    mutationFn: async (payload: { preferredPrinter?: string | null; completeOnboarding?: true }) => {
       if (!shopSlug) throw new Error("Shop slug is required");
       const response = await apiClient.patch<ApiResponse<{ shop: Shop }>>(
         `/shops/${encodeURIComponent(shopSlug)}/settings`,

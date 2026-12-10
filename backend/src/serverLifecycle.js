@@ -57,6 +57,10 @@ function createServerLifecycle(overrides = {}) {
     startPromise = (async () => {
       if (shuttingDown) return null;
 
+      if (deps.env.nodeEnv === "production") {
+        await require("./config/production").verifyFrontendBuild();
+        await require("./modules/jobs/fileStorage").verifyPrivateStorage();
+      }
       await deps.connectRedis();
       if (shuttingDown) return null;
 
@@ -72,7 +76,8 @@ function createServerLifecycle(overrides = {}) {
           reject(error);
         };
         httpServer.once("error", onError);
-        httpServer.listen(deps.env.port, () => {
+        const bind = deps.env.nodeEnv === "production" ? ["0.0.0.0"] : [];
+        httpServer.listen(deps.env.port, ...bind, () => {
           httpServer.off("error", onError);
           deps.logger.info(`Server running on port ${deps.env.port}`);
           resolve();

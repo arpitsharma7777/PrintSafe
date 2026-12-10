@@ -73,6 +73,11 @@ test("production HTTP logs redact login, logout, request and multiple response c
     const auth = require('./src/modules/auth/auth.service');
     mark('auth-loaded');
     auth.login = async () => ({ token, operator: { id: 'fixture' }, shop: null });
+    // Exercise the production route and limiter while keeping this log-only fixture offline.
+    const redis = require('./src/config/redis');
+    redis.isRedisActive = () => true;
+    redis.getRedisClient = () => ({ sendCommand: async ([command]) =>
+      command === 'SCRIPT' ? 'fixture-script' : [1, 900000] });
     require('./tests/integration/fixtures').loadFakePrinter();
     const app = require('./src/app');
     mark('app-loaded');
