@@ -7,9 +7,10 @@ function storageConfig(env = process.env) {
   }
   if (driver === "filesystem") return { driver };
   if (driver !== "s3" || env.PRINTSAFE_CLOUD_PROFILE !== "synthetic" ||
-      !["disabled", "browser"].includes(env.PRINT_EXECUTION_MODE) || !["invite", "disabled"].includes(env.SHOP_REGISTRATION_MODE)) {
+      !["disabled", "browser"].includes(env.PRINT_EXECUTION_MODE) || !["invite", "disabled", "public"].includes(env.SHOP_REGISTRATION_MODE)) {
     throw new Error("S3 storage requires the synthetic cloud profile, no native printing and restricted registration");
   }
+  if (env.SHOP_REGISTRATION_MODE === "public") require("./registrationEmail").registrationEmailConfig(env);
   const endpoint = URL.canParse(env.S3_ENDPOINT) && new URL(env.S3_ENDPOINT);
   if (!endpoint || endpoint.protocol !== "https:" || endpoint.username || endpoint.password ||
       endpoint.search || endpoint.hash || !env.S3_REGION || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(env.S3_BUCKET ?? "") ||

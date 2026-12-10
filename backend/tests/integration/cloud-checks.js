@@ -23,7 +23,8 @@ function reportFailure(error) {
 process.on("uncaughtExceptionMonitor", reportFailure);
 
 async function main() {
-  const browserPrint = process.argv[2] === "--browser-print";
+  const registrationOtp = process.argv[2] === "--registration-otp" ? require("./registration-otp-checks") : undefined;
+  const browserPrint = process.argv[2] === "--browser-print" || Boolean(registrationOtp);
   await identifyTempDirectory(process.cwd());
   const pg = new URL(process.env.DATABASE_URL);
   const redis = new URL(process.env.REDIS_URL);
@@ -107,6 +108,7 @@ async function main() {
     S3_SECRET_ACCESS_KEY: randomBytes(24).toString("hex"),
     REDIS_URL: redisTlsUrl.href,
   });
+  const mockBrevo = registrationOtp?.mockBrevo();
   objects.set("printsafe-private-probe.pdf", { bytes: Buffer.from("canary"), etag: '"fixture"', digest: "probe", upload: "probe" });
   const pool = require("../../src/config/db");
   const cache = require("../../src/config/redis");
@@ -172,7 +174,8 @@ async function main() {
       stage = "browser printing and operator confirmation";
       denyBucket = false;
       await reconcile();
-      await verifyBrowserPrint({ request, json, shop, session, post, pool, pdf, expireSession, lookup });
+      const owner = registrationOtp ? await registrationOtp.verifyRegistrationOtp({ request, json, pool, cache, mockBrevo }) : undefined;
+      await verifyBrowserPrint({ request, json, shop, session, post, pool, pdf, expireSession, lookup, owner });
       return;
     }
 

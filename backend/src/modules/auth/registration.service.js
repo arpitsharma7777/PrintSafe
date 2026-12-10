@@ -2,12 +2,24 @@ const { createHash, randomBytes } = require("node:crypto");
 const bcrypt = require("bcryptjs");
 const pool = require("../../config/db");
 const AppError = require("../../utils/AppError");
+const { registrationEmailConfig } = require("../../config/registrationEmail");
+
+const requiresRegistrationEmail = (source = process.env) =>
+  source.NODE_ENV === "production" || source.REGISTRATION_EMAIL_PROVIDER !== undefined;
 
 function registrationMode(source = process.env) {
   const mode = source.SHOP_REGISTRATION_MODE;
   if (mode === undefined) return source.SHOP_REGISTRATION_ENABLED === "true" ? "invite" : "disabled";
   if (mode === "invite") return mode;
-  if (mode === "public" && ["development", "test"].includes(source.NODE_ENV)) return mode;
+  if (mode === "public") {
+    const hosted = source.NODE_ENV === "production" && source.PRINTSAFE_CLOUD_PROFILE === "synthetic" &&
+      source.PRINTSAFE_STORAGE_DRIVER === "s3";
+    if (!hosted && !["development", "test"].includes(source.NODE_ENV)) return "disabled";
+    if (requiresRegistrationEmail(source)) {
+      try { registrationEmailConfig(source); } catch { return "disabled"; }
+    }
+    return mode;
+  }
   return "disabled";
 }
 const invalidInvite = () => new AppError("This invitation is invalid or unavailable for that email.", 403);
@@ -102,9 +114,12 @@ async function createShop(client, name) {
   throw new AppError("Could not reserve a shop address. Please retry.", 503);
 }
 
-async function registerShop(body, mode) {
+async function registerShop(body, mode, challenge) {
   if (mode !== "invite" && mode !== "public") throw new AppError("Shop registration is unavailable.", 404);
   const { email, ownerName, shopName, password, codeDigest } = readRegistration(body, mode);
+  if (mode === "public" && requiresRegistrationEmail()) {
+    await require("./registrationOtp").verifyCode(email, challenge?.challengeId, challenge?.otp);
+  }
   const inviteValues = [codeDigest, email];
   if (codeDigest) {
     const available = await pool.query(`SELECT 1 FROM shop_registration_invites WHERE ${usableInvite}`, inviteValues);
@@ -138,4 +153,5 @@ async function registerShop(body, mode) {
   }
 }
 
-module.exports = { registrationMode, createInvitation, listInvitations, revokeInvitation, registerShop };
+module.exports = { registrationMode, requiresRegistrationEmail, normalizeEmail, createInvitation, listInvitations,
+  revokeInvitation, registerShop };

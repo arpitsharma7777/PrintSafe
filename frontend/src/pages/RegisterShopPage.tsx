@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Shield } from "lucide-react";
 import { apiClient } from "../lib/apiClient";
 import { useShopRegistrationMode } from "../features/shop/api/shop";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
+import type { ApiResponse } from "../types";
 
 const fields = [
   { name: "invitationCode", label: "Invitation code", type: "password", autoComplete: "off", maxLength: 80 },
@@ -16,15 +17,70 @@ const fields = [
 ] as const;
 
 type Field = typeof fields[number]["name"];
+type RegistrationInput = { ownerName: string; shopName: string; email: string; password: string };
+type Challenge = { challengeId: string; expiresIn: number; resendAfter: number };
+type PendingSignup = { input: RegistrationInput; challengeId: string; expiresIn: number; resendAfter: number; resendAt: number };
+
+const responseOf = (error: unknown) => (error as { response?: { status: number; data?: { message?: string } } }).response;
 
 export function RegisterShopPage() {
   const navigate = useNavigate();
   const availability = useShopRegistrationMode();
-  const invitationRequired = availability.data === "invite";
-  const registrationOpen = invitationRequired || availability.data === "public";
+  const invitationRequired = availability.data?.mode === "invite";
+  const registrationOpen = invitationRequired || availability.data?.mode === "public";
+  const emailVerification = availability.data?.requiresEmailVerification === true;
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [error, setError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
+  const [pending, setPending] = useState<PendingSignup>();
+  const [resendReady, setResendReady] = useState(false);
+
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => setResendReady(true), Math.max(0, pending.resendAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [pending]);
+
+  async function requestCode(input: RegistrationInput) {
+    const { data } = await apiClient.post<ApiResponse<Challenge>>("/auth/register/code", { email: input.email });
+    const { challengeId, expiresIn, resendAfter } = data.data;
+    setResendReady(false);
+    setPending({ input, challengeId, expiresIn, resendAfter, resendAt: Date.now() + resendAfter * 1000 });
+  }
+
+  async function finishRegistration(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting || !pending || !emailVerification) return;
+    const otp = String(new FormData(event.currentTarget).get("otp") ?? "").trim();
+    if (!/^\d{8}$/.test(otp)) {
+      setError("Enter the eight-digit code from your email.");
+      return;
+    }
+    setSubmitting(true);
+    setError(undefined);
+    try {
+      await apiClient.post("/auth/register", { ...pending.input, challengeId: pending.challengeId, otp });
+      setPending(undefined);
+      navigate("/login", { replace: true, state: { emailVerified: true } });
+    } catch (err) {
+      setError(responseOf(err)?.data?.message ?? "Verification could not be completed. Try again or request a new code.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function resendCode() {
+    if (submitting || !pending || !resendReady || !emailVerification) return;
+    setSubmitting(true);
+    setError(undefined);
+    try {
+      await requestCode(pending.input);
+    } catch (err) {
+      setError(responseOf(err)?.data?.message ?? "A new code could not be requested. Try again later.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -52,17 +108,20 @@ export function RegisterShopPage() {
     if (Object.keys(issues).length) return;
     setSubmitting(true);
     try {
-      await apiClient.post("/auth/register", {
-        ownerName, shopName, email, password, ...(invitationRequired && { invitationCode }),
-      });
-      navigate("/login", { replace: true, state: { shopRegistered: true } });
+      const input = { ownerName, shopName, email, password };
+      if (emailVerification) {
+        await requestCode(input);
+      } else {
+        await apiClient.post("/auth/register", { ...input, ...(invitationRequired && { invitationCode }) });
+        navigate("/login", { replace: true, state: { shopRegistered: true } });
+      }
     } catch (err) {
-      const response = (err as { response?: { status: number; data?: { message?: string } } }).response;
+      const response = responseOf(err);
       if (response?.status === 409) setErrors({ email: response.data?.message ?? "An account already uses this email." });
       else if (invitationRequired && response?.status === 403) {
         setErrors({ invitationCode: response.data?.message ?? "Check your invitation and email." });
       }
-      else setError(response?.data?.message ?? "Registration failed. Try again.");
+      else setError(response?.data?.message ?? (emailVerification ? "The email code could not be requested. Try again later." : "Registration failed. Try again."));
     } finally {
       setSubmitting(false);
     }
@@ -84,7 +143,23 @@ export function RegisterShopPage() {
               availability.isError ? <div role="alert" className="text-sm">Registration is temporarily unavailable.{" "}
                 <button type="button" className="underline" onClick={() => void availability.refetch()}>Retry</button>
               </div> :
-              !registrationOpen ? <p role="status" className="text-sm">Shop registration is currently closed.</p> : (
+              !registrationOpen ? <p role="status" className="text-sm">Shop registration is currently closed.</p> :
+              emailVerification && pending ? (
+                <form key={pending.challengeId} method="post" onSubmit={finishRegistration} className="space-y-4">
+                  <p role="status" className="text-sm">Check {pending.input.email} for an eight-digit code. It expires in {pending.expiresIn / 60} minutes.</p>
+                  <label htmlFor="registration-otp" className="block text-sm font-semibold">Email verification code</label>
+                  <input id="registration-otp" name="otp" inputMode="numeric" autoComplete="one-time-code"
+                    disabled={submitting} required maxLength={8} className="h-10 w-full rounded-lg border bg-transparent px-3 text-sm" />
+                  {error && <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">{error}</p>}
+                  <Button type="submit" disabled={submitting} className="w-full">{submitting ? "Verifying…" : "Verify and register"}</Button>
+                  <div className="flex flex-wrap gap-3 text-sm">
+                    <button type="button" disabled={submitting || !resendReady} onClick={() => void resendCode()} className="underline disabled:no-underline">
+                      {resendReady ? "Resend code" : `Resend after ${pending.resendAfter} seconds`}
+                    </button>
+                    <button type="button" disabled={submitting} onClick={() => { setPending(undefined); setError(undefined); }} className="underline">Use a different email</button>
+                  </div>
+                </form>
+              ) : (
                 <form method="post" noValidate onSubmit={handleSubmit} className="space-y-4">
                   <fieldset disabled={submitting} className="grid gap-4 sm:grid-cols-2">
                     {fields.filter(field => invitationRequired || field.name !== "invitationCode").map(({ label, ...field }) => (
@@ -98,7 +173,9 @@ export function RegisterShopPage() {
                     ))}
                   </fieldset>
                   {error && <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">{error}</p>}
-                  <Button type="submit" disabled={submitting} className="w-full">{submitting ? "Registering…" : "Register shop"}</Button>
+                  <Button type="submit" disabled={submitting} className="w-full">
+                    {submitting ? "Please wait…" : emailVerification ? "Send verification code" : "Register shop"}
+                  </Button>
                 </form>
               )}
             <Link to="/login" className="mt-5 block text-center text-sm font-semibold text-blue-600 underline">Back to operator login</Link>

@@ -1,7 +1,8 @@
 const assert = require("node:assert/strict");
 
-async function verifyBrowserPrint({ request, json, shop, session, post, pool, pdf, expireSession, lookup }) {
-  const owner = await shop("browser-owner");
+async function verifyBrowserPrint({ request, json, shop, session, post, pool, pdf, expireSession, lookup,
+  owner = undefined }) {
+  owner ??= await shop("browser-owner");
   const other = await shop("browser-other");
   const sessionId = await session(owner.id);
   const { job } = await post(sessionId, 201);

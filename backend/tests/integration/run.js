@@ -260,7 +260,7 @@ async function runIntegration(signal, { source = process.env, exec = execute, lo
         "-keyout", "fixture-key.pem", "-out", "fixture-ca.pem"],
       { cwd: directory, env: childEnvironment(source) }, "Generate disposable object endpoint TLS", 15_000);
       signal.throwIfAborted();
-      const args = cloud === "browser-print" ? ["--browser-print"] : [];
+      const args = typeof cloud === "string" ? ["--" + cloud] : [];
       log(await exec(process.execPath, [path.join(__dirname, "cloud-checks.js"), ...args], {
         cwd: directory,
         env: {
@@ -330,8 +330,9 @@ if (require.main === module) {
     if (args.length === 1 && args[0] === "--registration") return runIntegration(signal, { registration: true });
     if (args.length === 1 && args[0] === "--cloud") return runIntegration(signal, { cloud: true });
     if (args.length === 1 && args[0] === "--browser-print") return runIntegration(signal, { cloud: "browser-print" });
+    if (args.length === 1 && args[0] === "--registration-otp") return runIntegration(signal, { cloud: "registration-otp" });
     if (args.length === 1 && args[0] === "--upload-lifecycle") return runIntegration(signal, { uploadLifecycle: true });
-    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --registration | --upload-lifecycle | --cloud | --browser-print | --recover <absolute-recovery-directory>]");
+    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --registration | --upload-lifecycle | --cloud | --browser-print | --registration-otp | --recover <absolute-recovery-directory>]");
     signal.throwIfAborted();
     await recover(args[1]);
     signal.throwIfAborted();

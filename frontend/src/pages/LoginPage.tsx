@@ -11,7 +11,7 @@ export const LoginPage: React.FC = () => {
   const [search] = useSearchParams();
   const { state } = useLocation();
   const login = useLogin();
-  const { data: registrationMode } = useShopRegistrationMode();
+  const { data: registration } = useShopRegistrationMode();
   const setAuth = useAuthStore((s) => s.setAuth);
 
   const [email, setEmail] = useState("");
@@ -52,9 +52,9 @@ export const LoginPage: React.FC = () => {
             </CardTitle>
           </CardHeader>
           <CardContent className="p-6">
-            {state?.shopRegistered === true && (
+            {(state?.shopRegistered === true || state?.emailVerified === true) && (
               <p role="status" className="mb-4 text-sm text-emerald-700 dark:text-emerald-400">
-                Your shop is registered. Sign in to finish setup.
+                {state?.emailVerified ? "Email confirmed. Sign in to continue." : "Your shop is registered. Sign in to finish setup."}
               </p>
             )}
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -98,7 +98,7 @@ export const LoginPage: React.FC = () => {
               </Button>
             </form>
 
-            {(registrationMode === "invite" || registrationMode === "public") && (
+            {(registration?.mode === "invite" || registration?.mode === "public") && (
               <Link to="/register" className="mt-4 block text-center text-sm font-semibold text-blue-600 underline">
                 Register Your Shop
               </Link>
