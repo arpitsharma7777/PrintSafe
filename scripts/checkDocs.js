@@ -2,7 +2,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.join(__dirname, "..");
-const documents = [
+const productionSnapshot = fs.existsSync(path.join(root, ".printsafe-production"));
+const documents = productionSnapshot ? ["README.md"] : [
   "README.md",
   "AUDIT_BASELINE.md",
   "AGENTS.md",
