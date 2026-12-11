@@ -330,9 +330,10 @@ if (require.main === module) {
     if (args.length === 1 && args[0] === "--registration") return runIntegration(signal, { registration: true });
     if (args.length === 1 && args[0] === "--cloud") return runIntegration(signal, { cloud: true });
     if (args.length === 1 && args[0] === "--browser-print") return runIntegration(signal, { cloud: "browser-print" });
+    if (args.length === 1 && args[0] === "--windows-print-helper") return runIntegration(signal, { cloud: "windows-print-helper" });
     if (args.length === 1 && args[0] === "--registration-otp") return runIntegration(signal, { cloud: "registration-otp" });
     if (args.length === 1 && args[0] === "--upload-lifecycle") return runIntegration(signal, { uploadLifecycle: true });
-    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --registration | --upload-lifecycle | --cloud | --browser-print | --registration-otp | --recover <absolute-recovery-directory>]");
+    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --registration | --upload-lifecycle | --cloud | --browser-print | --windows-print-helper | --registration-otp | --recover <absolute-recovery-directory>]");
     signal.throwIfAborted();
     await recover(args[1]);
     signal.throwIfAborted();

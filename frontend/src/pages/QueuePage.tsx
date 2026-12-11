@@ -259,7 +259,7 @@ export const QueuePage: React.FC = () => {
               )}
             </div>
 
-            {browserPrinting ? <span className="text-xs text-slate-500 sm:pl-4">Browser printing</span> : <div className="flex min-w-0 items-center gap-2 sm:pl-4 sm:border-l">
+            {browserPrinting ? <span className="text-xs text-slate-500 sm:pl-4">{inventory?.windowsHelperEnabled ? "Direct Windows printing" : "Browser printing"}</span> : <div className="flex min-w-0 items-center gap-2 sm:pl-4 sm:border-l">
               <label
                 htmlFor="printer-select"
                 className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider"
@@ -340,6 +340,7 @@ export const QueuePage: React.FC = () => {
                       jobs={jobs}
                       onPrint={canPrint ? handlePrint : undefined}
                       browserPrinting={browserPrinting}
+                      windowsHelper={inventory?.windowsHelperEnabled}
                       onDelete={handleDelete}
                       isActionLoading={isActionLoading}
                     />
@@ -402,6 +403,7 @@ export const QueuePage: React.FC = () => {
               printers={printers}
               cloudDisabled={inventory?.printingEnabled === false}
               browserPrinting={browserPrinting}
+              windowsHelper={inventory?.windowsHelperEnabled}
               selectedPrinter={effectivePrinter}
               onPrinterChange={handlePrinterChange}
               onSetupComplete={() => setSearch({})}

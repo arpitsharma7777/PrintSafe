@@ -24,7 +24,8 @@ process.on("uncaughtExceptionMonitor", reportFailure);
 
 async function main() {
   const registrationOtp = process.argv[2] === "--registration-otp" ? require("./registration-otp-checks") : undefined;
-  const browserPrint = process.argv[2] === "--browser-print" || Boolean(registrationOtp);
+  const directPrint = process.argv[2] === "--windows-print-helper";
+  const browserPrint = process.argv[2] === "--browser-print" || Boolean(registrationOtp) || directPrint;
   await identifyTempDirectory(process.cwd());
   const pg = new URL(process.env.DATABASE_URL);
   const redis = new URL(process.env.REDIS_URL);
@@ -103,6 +104,7 @@ async function main() {
     NODE_ENV: "production", LOG_LEVEL: "silent", PRINTSAFE_CLOUD_PROFILE: "synthetic",
     PRINTSAFE_STORAGE_DRIVER: "s3", CLOUD_ADMISSIONS_ENABLED: "true",
     PRINT_EXECUTION_MODE: browserPrint ? "browser" : "disabled", SHOP_REGISTRATION_MODE: "invite",
+    WINDOWS_PRINT_HELPER_ENABLED: String(directPrint),
     S3_ENDPOINT: "https://127.0.0.1:" + endpoint.address().port,
     S3_BUCKET: bucket, S3_REGION: "fixture", S3_ACCESS_KEY_ID: randomBytes(12).toString("hex"),
     S3_SECRET_ACCESS_KEY: randomBytes(24).toString("hex"),
@@ -169,6 +171,15 @@ async function main() {
     const lookup = async id => (await pool.query("SELECT * FROM document_objects WHERE session_id=$1 ORDER BY due_at", [id])).rows[0];
     const readyAt = (id) => pool.query("UPDATE document_objects SET due_at=clock_timestamp()-interval '1 second' WHERE session_id=$1", [id]);
 
+    if (directPrint) {
+      stage = "direct Windows printing with a fake printer";
+      denyBucket = false;
+      await reconcile();
+      await request("/api/health", 200);
+      const { verifyWindowsHelper } = require("./windows-helper-checks");
+      await verifyWindowsHelper({ request, json, shop, session, post, pool, pdf, lookup });
+      return;
+    }
     if (browserPrint) {
       const { verifyBrowserPrint } = require("./browser-print-checks");
       stage = "browser printing and operator confirmation";

@@ -47,12 +47,14 @@ const getAvailablePrinters = async () => {
  * @param {string} printerName 
  * @returns {Promise<any>}
  */
-const printPdf = async (filePath, printerName) => {
+const printPdf = async (filePath, printerName, { pages, copies } = {}) => {
   if (!printingEnabled) throw new AppError("Physical printing is disabled on this service.", 403);
   logger.info({ filePath, printerName }, "Initiating pdf-to-printer execution...");
   return await require("pdf-to-printer").print(filePath, {
     printer: printerName,
-    silent: true
+    silent: true,
+    pages,
+    copies
   });
 };
 

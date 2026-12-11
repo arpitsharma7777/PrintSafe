@@ -19,7 +19,10 @@ function requireBrowserPrinting(req, res, next) {
 
 async function pendingAttempt(jobId, operatorId) {
   const { rows } = await pool.query(
-    `SELECT id, operator_id = $2 AS can_confirm FROM browser_print_attempts
+    `SELECT id, operator_id = $2 AS can_confirm, helper_state,
+       started_at <= clock_timestamp() - interval '45 seconds' AS queue_expired,
+       COALESCE(helper_claimed_at <= clock_timestamp() - interval '2 minutes', false) AS claim_stale
+     FROM browser_print_attempts
      WHERE job_id = $1 AND resolved_at IS NULL`, [jobId, operatorId]);
   return rows[0] ?? null;
 }
@@ -49,10 +52,22 @@ async function resolveAttempt(job, operator, attemptId, outcome) {
   if (!outcomes.includes(outcome)) throw new AppError("An explicit print outcome is required.", 400);
   const { artifact } = await withShopJob(job, operator, async (db, session, current) => {
     const { rows: [attempt] } = await db.query(
-      `SELECT operator_id, outcome FROM browser_print_attempts WHERE id = $1 AND job_id = $2`, [attemptId, job.id]);
+      `SELECT operator_id, outcome, helper_state,
+        started_at <= clock_timestamp() - interval '45 seconds' AS queue_expired,
+        helper_claimed_at <= clock_timestamp() - interval '2 minutes' AS claim_stale
+       FROM browser_print_attempts WHERE id = $1 AND job_id = $2 FOR UPDATE`, [attemptId, job.id]);
     if (!attempt || attempt.operator_id !== operator.id) throw new AppError("Print attempt not found", 404);
     if (attempt.outcome === outcome) return {};
     if (attempt.outcome) throw new AppError("The print attempt already has a different outcome.", 409);
+
+    if (attempt.helper_state) {
+      const printed = outcome === outcomes[0];
+      const allowed = printed
+        ? ["ACCEPTED", "REVIEW"].includes(attempt.helper_state) ||
+          (attempt.helper_state === "DISPATCHING" && attempt.claim_stale)
+        : attempt.helper_state === "NOT_SUBMITTED" || (attempt.helper_state === "QUEUED" && attempt.queue_expired);
+      if (!allowed) throw new AppError("The Windows print attempt is not eligible for that outcome.", 409);
+    }
 
     // Record the operator's evidence even when the session has closed. Never reopen it or restore deleted bytes.
     let printed;
@@ -74,4 +89,4 @@ async function assertNoPendingBrowserAttempt(db, jobId) {
   if (rowCount) throw new AppError("A browser print attempt is awaiting operator confirmation.", 409);
 }
 
-module.exports = { requireBrowserPrinting, pendingAttempt, startAttempt, resolveAttempt, assertNoPendingBrowserAttempt };
+module.exports = { requireBrowserPrinting, pendingAttempt, startAttempt, resolveAttempt, assertNoPendingBrowserAttempt, withShopJob };

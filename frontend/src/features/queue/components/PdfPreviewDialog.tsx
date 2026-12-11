@@ -24,6 +24,7 @@ interface PdfPreviewDialogProps {
   jobs: Job[];
   onPrint?: (jobId: string, options: PrintOptions) => void;
   browserPrinting?: boolean;
+  windowsHelper?: boolean;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
 }
@@ -47,10 +48,11 @@ const PreviewBody: React.FC<{
   job: Job;
   onPrint?: (jobId: string, options: PrintOptions) => void;
   browserPrinting?: boolean;
+  windowsHelper?: boolean;
   onDelete: (jobId: string) => void;
   isActionLoading: boolean;
   onClose: () => void;
-}> = ({ job, onPrint, browserPrinting, onDelete, isActionLoading, onClose }) => {
+}> = ({ job, onPrint, browserPrinting, windowsHelper, onDelete, isActionLoading, onClose }) => {
   const [copies, setCopies] = useState(1);
   const [pageRange, setPageRange] = useState("all");
   const [customRange, setCustomRange] = useState("");
@@ -96,7 +98,7 @@ const PreviewBody: React.FC<{
   const pageCount = numPages ?? (job.page_count && job.page_count > 0 ? job.page_count : 1);
   const currentPage = Math.min(pageNum, pageCount);
 
-  const handlePrintConfirm = () => {
+  const getPrintOptions = (): PrintOptions | undefined => {
     let range = pageRange;
     if (pageRange === "custom") {
       range = customRange;
@@ -109,8 +111,14 @@ const PreviewBody: React.FC<{
       range = String(currentPage);
     }
 
+    return { copies, pageRange: range };
+  };
+
+  const handlePrintConfirm = () => {
     if (!onPrint) return;
-    onPrint(job.id, { copies, pageRange: range });
+    const options = getPrintOptions();
+    if (!options) return;
+    onPrint(job.id, options);
     onClose();
   };
 
@@ -223,7 +231,7 @@ const PreviewBody: React.FC<{
         </div>
 
         <div className="md:col-span-2 flex flex-col justify-between space-y-6">
-          {!browserPrinting && <div className="space-y-4">
+          {(!browserPrinting || windowsHelper) && <div className="space-y-4">
             <h3 className="text-xs font-black text-slate-400 uppercase tracking-wider border-b pb-1.5">
               Print Settings
             </h3>
@@ -304,6 +312,7 @@ const PreviewBody: React.FC<{
 
           <div className="flex flex-col gap-2 border-t pt-4">
             {browserPrinting ? <BrowserPrintControls jobId={job.id}
+              directOptions={windowsHelper ? getPrintOptions : undefined}
               canStart={!!previewUrl && !isActionLoading && (job.status === "PENDING" || job.status === "FAILED")} /> : <Button
               onClick={handlePrintConfirm}
               disabled={!onPrint || isActionLoading}
@@ -343,6 +352,7 @@ export const PdfPreviewDialog: React.FC<PdfPreviewDialogProps> = ({
   jobs,
   onPrint,
   browserPrinting,
+  windowsHelper,
   onDelete,
   isActionLoading,
 }) => {
@@ -361,6 +371,7 @@ export const PdfPreviewDialog: React.FC<PdfPreviewDialogProps> = ({
           job={job}
           onPrint={onPrint}
           browserPrinting={browserPrinting}
+          windowsHelper={windowsHelper}
           onDelete={onDelete}
           isActionLoading={isActionLoading}
           onClose={() => setActivePreviewJobId(null)}

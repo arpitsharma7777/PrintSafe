@@ -1,0 +1,75 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { PDFDocument } = require("pdf-lib");
+const { submit, getOrigin } = require("../scripts/windowsPrintHelper");
+const { maxPdfBytes } = require("../src/modules/printer/windowsHelperProtocol");
+
+const printer = "Synthetic Printer";
+async function fixture(t) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "printsafe-helper-test-"));
+  const sentinel = path.join(root, "unrelated.txt");
+  await fs.writeFile(sentinel, "preserve");
+  t.after(async () => {
+    try {
+      assert.deepEqual(await fs.readdir(root), ["unrelated.txt"]);
+      assert.equal(await fs.readFile(sentinel, "utf8"), "preserve");
+    } finally {
+      await fs.unlink(sentinel);
+      await fs.rmdir(root);
+    }
+  });
+  const doc = await PDFDocument.create();
+  doc.addPage();
+  doc.addPage();
+  const bytes = Buffer.from(await doc.save());
+  const response = (body = bytes) => new Response(body, { headers: { "Content-Type": "application/pdf" } });
+  const instructions = { printer, copies: 2, pageRange: "1-2" };
+  const options = { root, printers: [printer], maySubmit: () => true, printPdf: () => assert.fail("Unexpected printer call") };
+  return { bytes, response, instructions, options };
+}
+
+test("submits a private synthetic PDF with explicit printer, pages and copies, then removes only owned data", async t => {
+  const { bytes, response, instructions, options } = await fixture(t);
+  let calls = 0;
+  options.printPdf = async (file, name, settings) => {
+    calls++;
+    assert.equal(name, printer);
+    assert.deepEqual(settings, { pages: "1-2", copies: 2 });
+    assert.deepEqual(await fs.readFile(file), bytes);
+  };
+  assert.equal(await submit(response(), instructions, options), "ACCEPTED");
+  assert.equal(calls, 1);
+});
+
+test("an adapter error preserves uncertainty and removes the owned PDF after the call settles", async t => {
+  const { response, instructions, options } = await fixture(t);
+  let calls = 0;
+  options.printPdf = () => {
+    calls++;
+    throw new Error("Synthetic adapter failure after possible submission");
+  };
+  assert.equal(await submit(response(), instructions, options), "REVIEW");
+  assert.equal(calls, 1);
+});
+
+test("invalid settings, invalid or oversized PDF, and expired authorization never call a printer", async t => {
+  const { response, instructions, options } = await fixture(t);
+  for (const changes of [{ printer: "Different Printer" }, { copies: 21 }, { pageRange: "3" }, { pageRange: "foo" }]) {
+    assert.equal(await submit(response(), { ...instructions, ...changes }, options), "NOT_SUBMITTED");
+  }
+  assert.equal(await submit(response(Buffer.from("not a PDF")), instructions, options), "NOT_SUBMITTED");
+  assert.equal(await submit(response(Buffer.alloc(maxPdfBytes + 1)), instructions, options), "NOT_SUBMITTED");
+  let checks = 0;
+  assert.equal(await submit(response(), instructions, { ...options, maySubmit: () => ++checks < 3 }), "NOT_SUBMITTED");
+  assert.equal(checks, 3);
+});
+
+test("only a verified HTTPS origin is accepted", () => {
+  assert.equal(getOrigin("https://fixture.invalid/"), "https://fixture.invalid");
+  for (const url of ["http://fixture.invalid", "https://user@fixture.invalid", "https://fixture.invalid/?x=1"]) {
+    assert.throws(() => getOrigin(url), /exact HTTPS origin/);
+  }
+});
