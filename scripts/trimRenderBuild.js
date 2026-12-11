@@ -4,8 +4,8 @@ const { frontendDist, verifyFrontendBuild } = require("../backend/src/config/pro
 
 async function trimRenderBuild() {
   if (process.platform !== "linux" || process.env.RENDER !== "true" ||
-      process.env.NODE_ENV !== "production" || process.env.PRINT_EXECUTION_MODE !== "disabled") {
-    throw new Error("Expected a Linux Render build with physical printing disabled");
+      process.env.NODE_ENV !== "production" || !["disabled", "browser"].includes(process.env.PRINT_EXECUTION_MODE)) {
+    throw new Error("Expected a Linux Render production build in disabled or browser printing mode");
   }
   const root = await fs.realpath(path.join(__dirname, ".."));
   const dependencyTree = path.join(root, "frontend/node_modules");
