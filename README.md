@@ -10,8 +10,25 @@ Set `FRONTEND_URL` and `PUBLIC_BACKEND_URL` to the same public HTTPS origin. Set
 
 Verify readiness and document retention on staging using synthetic documents before accepting customer uploads.
 
-For synthetic staging on Render Free, select [render.free.yaml](render.free.yaml) and use the external PostgreSQL, Redis, and private S3 settings it declares. Apply migrations through 012 from a trusted maintenance connection before deploying. Give the restricted runtime role `SELECT`, `INSERT`, and `UPDATE` on `public.browser_print_attempts`. Keep cloud admissions disabled during initial readiness verification.
+For synthetic staging on Render Free, select [render.free.yaml](render.free.yaml) and use the external PostgreSQL, Redis, and private S3 settings it declares. Apply migrations through 013 from a trusted maintenance connection before deploying. Give the restricted runtime role `SELECT`, `INSERT`, and `UPDATE` on `public.browser_print_attempts`. Keep cloud admissions disabled during initial readiness verification.
 
 Set `PRINT_EXECUTION_MODE=browser` explicitly for browser printing. Open an authorized job's preview, select **Open PDF for printing**, and use the PDF viewer's Print button. Choose the printer, pages, and copies in the browser dialog. Confirm printed only after checking the physical output. Confirm cancellation only if no pages printed and no copies remain queued. Leave uncertain attempts pending for review. The Blueprint defaults to `PRINT_EXECUTION_MODE=disabled`.
+
+## Direct printing on Windows
+
+On an approved synthetic deployment, grant the restricted runtime role `SELECT, INSERT, UPDATE, DELETE` on `public.windows_print_helpers`. Set `PRINT_EXECUTION_MODE=browser` and `WINDOWS_PRINT_HELPER_ENABLED=true` on the service. Keep the existing registration, storage, and authentication settings. The Windows helper uses outbound HTTPS only and needs no database, storage, or operator credentials.
+
+In the release checkout on the shop's Windows computer, run these PowerShell commands with Node.js 22 installed. Substitute the service's exact HTTPS origin and the shop slug from the customer QR URL.
+
+```powershell
+npm.cmd --prefix backend ci --omit=dev
+node backend/scripts/windowsPrintHelper.js https://printsafe.onrender.com your-shop-slug
+```
+
+Keep the helper window open. Sign in to that shop, open a QR-uploaded synthetic PDF in the Preview Dialog, and enter the pairing code from the helper. Choose a detected hardware printer, page selection, and copies, then click **Print**. Check the physical output before choosing **Confirm printed**. Use **Disconnect helper** to revoke the pairing. Each helper process has a fresh pairing code and a pairing expires after 12 hours.
+
+Direct printing supports PDFs up to 2 MiB. The helper filters common Windows virtual printers. Printer drivers and queues are responsible for actual output. An adapter acknowledgement records submission only. A claimed request with a missing or uncertain acknowledgement remains unresolved and cannot be dispatched again. The helper removes its temporary PDF after SumatraPDF exits. If the helper is forcibly stopped or reports a locked file, inspect the Windows queue before removing the helper's own `PrintSafe-print-*` folder under `%LOCALAPPDATA%`.
+
+To turn off new direct requests, set `WINDOWS_PRINT_HELPER_ENABLED=false` on the current release and stop the helpers. Keep migration 013 and the attempt evidence. An in-progress Windows spooler submission can still finish.
 
 The Free Blueprint defaults to invitation signup. To enable email-verified public signup on an approved synthetic deployment, set `SHOP_REGISTRATION_MODE=public`, `REGISTRATION_EMAIL_PROVIDER=brevo`, and `BREVO_SENDER_EMAIL` to the verified sender. Add `BREVO_API_KEY` and a separate random 32-byte hexadecimal `REGISTRATION_OTP_SECRET` through private environment settings. Use an activated transactional sender and disable stored message previews in Brevo before enabling signup. Public signup uses the existing Redis and database configuration. No signup-specific schema changes are needed.

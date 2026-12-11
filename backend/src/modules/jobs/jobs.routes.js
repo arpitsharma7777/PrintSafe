@@ -18,6 +18,8 @@ const {
 const { createPrintJob } = require("./jobs.service");
 const { listPrintAttempts } = require("./printAttempts.repository");
 const { requireBrowserPrinting, pendingAttempt, startAttempt, resolveAttempt } = require("./browserPrint");
+const { requireHelperEnabled, queueHelperAttempt } = require("../printer/windowsHelper.routes");
+const { windowsHelperEnabled } = require("../../config/printExecution");
 const publicJob = require("./publicJob");
 const { jobRateLimiter, publicReadRateLimiter, browserPrintRateLimiter } = require("../../middleware/rateLimit.middleware");
 const {
@@ -90,9 +92,14 @@ router.get("/:jobId/browser-print", ...browserRoute, async (req, res) => {
   return sendSuccess(res, 200, "Browser print status fetched", { attempt });
 });
 router.post("/:jobId/browser-print", ...browserRoute, async (req, res, next) => {
+  if (windowsHelperEnabled) throw new AppError("Use the Windows helper in the Preview Dialog.", 409);
   if (Object.keys(req.body ?? {}).length) throw new AppError("Choose print settings in the browser dialog.", 400);
   await startAttempt(req.job, req.operator);
   return getJobPreviewController(req, res, next);
+});
+router.post("/:jobId/windows-print", ...browserRoute, requireHelperEnabled, async (req, res) => {
+  await queueHelperAttempt(req.job, req.operator, req.body);
+  return sendSuccess(res, 202, "Waiting for the Windows helper to collect this print request");
 });
 router.patch("/:jobId/browser-print/:attemptId", ...browserRoute, async (req, res) => {
   if (!isValidUuid(req.params.attemptId)) throw new AppError("Invalid print attempt ID", 400);

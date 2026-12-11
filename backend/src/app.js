@@ -58,6 +58,7 @@ app.use("/api/shops", shopRoutes);
 app.use("/api/sessions", sessionRoutes);
 app.use("/api/jobs", jobRoutes);
 app.use("/api/printers", printerRoutes);
+app.use("/api/windows-print-helper", require("./modules/printer/windowsHelper.routes").router);
 app.use("/api/auth", authRoutes);
 app.use("/api/health", healthRoutes);
 

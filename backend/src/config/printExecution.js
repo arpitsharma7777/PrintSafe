@@ -5,4 +5,13 @@ if (!["windows-local", "browser", "disabled"].includes(mode) ||
     (mode === "windows-local" && process.platform !== "win32" && process.env.NODE_ENV !== "test")) {
   throw new Error("Invalid PRINT_EXECUTION_MODE for this platform");
 }
-module.exports = { printingEnabled: mode === "windows-local", browserPrintingEnabled: mode === "browser" };
+const helperFlag = process.env.WINDOWS_PRINT_HELPER_ENABLED;
+if (helperFlag !== undefined && (!["true", "false"].includes(helperFlag) ||
+    (helperFlag === "true" && mode !== "browser"))) {
+  throw new Error("WINDOWS_PRINT_HELPER_ENABLED requires browser cloud mode");
+}
+module.exports = {
+  printingEnabled: mode === "windows-local",
+  browserPrintingEnabled: mode === "browser",
+  windowsHelperEnabled: helperFlag === "true",
+};

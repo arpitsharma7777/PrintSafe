@@ -10,6 +10,7 @@ interface SettingsViewProps {
   printers: DiscoveredPrinter[];
   cloudDisabled: boolean;
   browserPrinting?: boolean;
+  windowsHelper?: boolean;
   selectedPrinter: string;
   onPrinterChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
   onSetupComplete: () => void;
@@ -20,6 +21,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   printers,
   cloudDisabled,
   browserPrinting,
+  windowsHelper,
   selectedPrinter,
   onPrinterChange,
   onSetupComplete,
@@ -150,7 +152,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </CardHeader>
         <CardContent className="p-5 space-y-4">
           {browserPrinting ? <p className="text-sm text-slate-500">
-            Choose a printer installed on this computer from the browser print dialog.
+            {windowsHelper ? "Pair the Windows helper and choose a printer in the PDF Preview Dialog."
+              : "Choose a printer installed on this computer from the browser print dialog."}
           </p> : <>
           <div className="space-y-1">
             <label htmlFor="preferred-printer" className="text-[10px] font-extrabold text-slate-500 uppercase">
