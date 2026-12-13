@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { useJobs, usePrintJob, useDeleteJob, usePrinters, type PrintOptions } from "../features/queue/api/jobs";
+import { useJobs, usePrintJob, useDeleteJob, usePrinters, useWindowsHelper, type PrintOptions } from "../features/queue/api/jobs";
 import { useShopProfile, useUpdateShopSettings } from "../features/shop/api/shop";
 import { useQueueSocket } from "../features/queue/hooks/useQueueSocket";
 import { QueueStats } from "../features/queue/components/QueueStats";
@@ -51,16 +51,24 @@ export const QueuePage: React.FC = () => {
   const { data: jobs = [], isLoading, isError, error, refetch } = useJobs(authShop?.id);
   const printMutation = usePrintJob();
   const deleteMutation = useDeleteJob();
-  const { data: inventory } = usePrinters();
+  const { data: inventory, isPending: printerLoading, isError: printerError, refetch: refetchPrinters } = usePrinters();
   const printers = inventory?.printers ?? [];
   const canPrint = inventory?.printingEnabled === true && printers.length > 0;
   const browserPrinting = inventory?.browserPrintingEnabled === true;
+  const windowsHelperEnabled = inventory?.windowsHelperEnabled === true;
 
   const [search, setSearch] = useSearchParams();
   const view = search.get("view");
   const onboardingPending = (shop ?? authShop)?.settings?.onboardingPending === true;
-  const sidebarTab = view === "qrcode" || view === "history" || view === "settings" || view === "dashboard"
+  const sidebarTab = view === "qrcode" || view === "history" || view === "printers" || view === "settings" || view === "dashboard"
     ? view : onboardingPending ? "settings" : "dashboard";
+  const helper = useWindowsHelper(windowsHelperEnabled && sidebarTab === "dashboard");
+  const helperConnected = helper.data?.online && !helper.isError;
+  const connectPrinter = windowsHelperEnabled && !helperConnected && !helper.isPending && !helper.isError;
+  const printerLabel = printerError ? "Printer status unavailable" : printerLoading ? "Checking printers…"
+    : windowsHelperEnabled ? helper.isError ? "Printer status unavailable" : helperConnected ? "Helper connected"
+      : helper.isPending ? "Checking printer connection…" : "Connect Printer"
+    : browserPrinting ? "Browser printing" : canPrint ? "Printer available" : "Printers";
   const [logoutError, setLogoutError] = useState(false);
 
   const [printingJob, setPrintingJob] = useState<Job | null>(null);
@@ -205,6 +213,7 @@ export const QueuePage: React.FC = () => {
                 ["dashboard", "Dashboard", LayoutDashboard],
                 ["qrcode", "QR Code", QrCode],
                 ["history", "History", History],
+                ["printers", "Printers", Printer],
                 ["settings", "Settings", Settings],
               ] as const
             ).map(([id, label, Icon]) => (
@@ -260,30 +269,14 @@ export const QueuePage: React.FC = () => {
               )}
             </div>
 
-            {browserPrinting ? <span className="text-xs text-slate-500 sm:pl-4">{inventory?.windowsHelperEnabled ? "Direct Windows printing" : "Browser printing"}</span> : <div className="flex min-w-0 items-center gap-2 sm:pl-4 sm:border-l">
-              <label
-                htmlFor="printer-select"
-                className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider"
-              >
-                Printer:
-              </label>
-              <select
-                id="printer-select"
-                value={effectivePrinter}
-                onChange={handlePrinterChange}
-                className="min-w-0 max-w-full text-xs font-bold bg-slate-50 dark:bg-slate-800 border rounded-lg px-2.5 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
-              >
-                {printers.length === 0 ? (
-                  <option value="">{inventory?.printingEnabled === false ? "Physical printing disabled on this service" : "No authorized printer available"}</option>
-                ) : (
-                  printers.map((p) => (
-                    <option key={p.name} value={p.name}>
-                      {p.name} {p.status === "DEFAULT" ? "(Default)" : ""}
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>}
+            {sidebarTab === "dashboard" && (
+              <Button asChild size="sm" variant={connectPrinter ? "default" : "outline"}>
+                <Link to="?view=printers">
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  {printerLabel}
+                </Link>
+              </Button>
+            )}
           </div>
 
           <div className="flex items-center gap-4">
@@ -299,7 +292,6 @@ export const QueuePage: React.FC = () => {
         </header>
 
         <main className="flex-1 min-w-0 p-3 sm:p-6 space-y-6 overflow-y-auto max-w-6xl w-full mx-auto">
-          {sidebarTab === "dashboard" && inventory?.windowsHelperEnabled && <WindowsHelperSetup />}
           {sidebarTab === "dashboard" ? (
             isLoading ? (
               <div className="space-y-6 animate-pulse">
@@ -393,6 +385,29 @@ export const QueuePage: React.FC = () => {
             </div>
           ) : sidebarTab === "history" ? (
             <HistoryView shopId={authShop?.id} />
+          ) : sidebarTab === "printers" ? (
+            <section className="mx-auto max-w-2xl space-y-5" aria-labelledby="printers-heading">
+              <h2 id="printers-heading" className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">Printers</h2>
+              {windowsHelperEnabled ? <WindowsHelperSetup /> : (
+                <div className="space-y-3 rounded-xl border bg-card p-5 text-sm text-slate-600 dark:text-slate-300">
+                  {printerLoading ? <p role="status">Checking printer availability…</p>
+                    : printerError ? <><p role="alert">Printer status is unavailable.</p>
+                      <Button variant="outline" onClick={() => void refetchPrinters()}>Refresh printers</Button></>
+                    : browserPrinting ? <p>Choose a printer in the browser print dialog.</p>
+                    : canPrint ? (
+                      <label className="block max-w-sm space-y-2">
+                        <span className="font-semibold">Default printer</span>
+                        <select value={effectivePrinter} onChange={handlePrinterChange}
+                          className="block h-9 w-full rounded-lg border bg-background px-3">
+                          {printers.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
+                        </select>
+                      </label>
+                    ) : <p>{inventory?.printingEnabled
+                      ? "No authorized printers found. Ask an administrator to check this shop's printer assignments."
+                      : "Physical printing is disabled on this service."}</p>}
+                </div>
+              )}
+            </section>
           ) : (
             shopLoading ? <p role="status">Loading settings...</p> : shopError || !shop ? (
               <div role="alert">
@@ -402,12 +417,6 @@ export const QueuePage: React.FC = () => {
             ) : <SettingsView
               key={shop?.id || "settings"}
               shop={shop}
-              printers={printers}
-              cloudDisabled={inventory?.printingEnabled === false}
-              browserPrinting={browserPrinting}
-              windowsHelper={inventory?.windowsHelperEnabled}
-              selectedPrinter={effectivePrinter}
-              onPrinterChange={handlePrinterChange}
               onSetupComplete={() => setSearch({})}
             />
           )}

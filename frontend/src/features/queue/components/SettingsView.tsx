@@ -1,30 +1,17 @@
 import React, { useState } from "react";
+import { Link } from "react-router-dom";
 import type { Shop } from "../../../types";
-import type { DiscoveredPrinter } from "../api/jobs";
 import { useUpdateShopProfile, useUpdateShopSettings } from "../../shop/api/shop";
 import { Card, CardContent, CardHeader, CardTitle } from "../../../components/ui/card";
 import { Button } from "../../../components/ui/button";
-import { WindowsHelperSetup } from "./WindowsHelperSetup";
 
 interface SettingsViewProps {
   shop: Shop | undefined;
-  printers: DiscoveredPrinter[];
-  cloudDisabled: boolean;
-  browserPrinting?: boolean;
-  windowsHelper?: boolean;
-  selectedPrinter: string;
-  onPrinterChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
   onSetupComplete: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   shop,
-  printers,
-  cloudDisabled,
-  browserPrinting,
-  windowsHelper,
-  selectedPrinter,
-  onPrinterChange,
   onSetupComplete,
 }) => {
   const updateProfile = useUpdateShopProfile(shop?.slug);
@@ -43,17 +30,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {
         onSuccess: () => setSavedMsg("Shop profile updated."),
         onError: () => setSavedMsg("Failed to update profile."),
-      }
-    );
-  };
-
-  const handleSavePrinter = () => {
-    setSavedMsg(null);
-    updateSettings.mutate(
-      { preferredPrinter: selectedPrinter || null },
-      {
-        onSuccess: () => setSavedMsg("Preferred printer saved."),
-        onError: () => setSavedMsg("Failed to save preferred printer."),
       }
     );
   };
@@ -145,51 +121,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </CardContent>
       </Card>
 
-      <Card className="border shadow-sm">
-        <CardHeader className="border-b">
-          <CardTitle className="text-sm font-black uppercase tracking-wide">
-            Print Preferences
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-5 space-y-4">
-          {windowsHelper ? <WindowsHelperSetup /> : browserPrinting ? <p className="text-sm text-slate-500">
-            Choose a printer installed on this computer from the browser print dialog.
-          </p> : <>
-          <div className="space-y-1">
-            <label htmlFor="preferred-printer" className="text-[10px] font-extrabold text-slate-500 uppercase">
-              Preferred Printer
-            </label>
-            <select
-              id="preferred-printer"
-              value={selectedPrinter}
-              onChange={onPrinterChange}
-              disabled={!printers.length}
-              className="w-full h-9 px-2 border rounded-lg text-xs font-bold bg-transparent outline-none"
-            >
-              {printers.length === 0 ? (
-                <option value="">No authorized printer available</option>
-              ) : (
-                printers.map((p) => (
-                  <option key={p.name} value={p.name}>
-                    {p.name} {p.status === "DEFAULT" ? "(Default)" : ""}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
-          {!printers.length && <p className="text-sm text-slate-500">
-            {cloudDisabled ? "Physical printing is disabled on this service. Uploads and previews remain available." : "Printer setup required. Ask an administrator to authorize a printer or check the assigned printer."}
-          </p>}
-          <Button
-            onClick={handleSavePrinter}
-            disabled={updateSettings.isPending || !selectedPrinter}
-            className="text-xs font-bold"
-          >
-            {updateSettings.isPending ? "Saving..." : "Save Preferred Printer"}
-          </Button>
-          </>}
-        </CardContent>
-      </Card>
+      <Button asChild variant="outline"><Link to="?view=printers">Manage printers</Link></Button>
     </div>
   );
 };
