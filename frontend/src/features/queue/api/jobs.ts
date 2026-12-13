@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../../lib/apiClient";
+import { useAuthStore } from "../../../store/authStore";
 import { normalizeJob } from "../../../lib/normalizeJob";
 import type { ApiResponse, Job, RawJob } from "../../../types";
 
@@ -115,6 +116,21 @@ export const usePrintJob = () => {
 export interface DiscoveredPrinter {
   name: string;
   status: string;
+}
+
+export const helperPath = "/windows-print-helper";
+export const helperStatusKey = (operatorId?: string) => ["windows-print-helper", operatorId];
+export const helperPrinterKey = (operatorId?: string) => "printsafe:helper-printer:" + operatorId;
+export function useWindowsHelper(enabled: boolean) {
+  const operatorId = useAuthStore(state => state.session?.operator.id);
+  return useQuery({
+    queryKey: helperStatusKey(operatorId),
+    enabled: enabled && !!operatorId,
+    queryFn: async ({ signal }) => (await apiClient.get<ApiResponse<{ online: boolean; paired: boolean; printers: string[] }>>(
+      helperPath, { signal })).data.data,
+    refetchInterval: enabled ? 10000 : false,
+    retry: false,
+  });
 }
 
 export const usePrinters = () => {

@@ -3,7 +3,7 @@ const pool = require("../../config/db");
 const AppError = require("../../utils/AppError");
 const { sendSuccess } = require("../../utils/apiResponse");
 const { requireAuth } = require("../../middleware/auth.middleware");
-const { browserPrintRateLimiter } = require("../../middleware/rateLimit.middleware");
+const { helperRedeemLimiter, helperOperatorLimiter } = require("../../middleware/rateLimit.middleware");
 const { windowsHelperEnabled } = require("../../config/printExecution");
 const { assertSessionEligible } = require("../session/session.service");
 const { assertRetryable } = require("../jobs/printAttempts.repository");
@@ -12,6 +12,7 @@ const { getJobPreviewController } = require("../jobs/jobs.controller");
 const { parsePageRange } = require("../jobs/pdfUtils");
 const { maxPdfBytes, maxPrinters, isKey, digest, supportedPrinter } = require("./windowsHelperProtocol");
 const { isValidUuid } = require("../../utils/validators");
+const { createCode, redeemCode, revokePairing } = require("./helperPairing");
 
 const router = express.Router();
 function requireHelperEnabled(req, res, next) {
@@ -20,27 +21,20 @@ function requireHelperEnabled(req, res, next) {
   return next();
 }
 
-const operatorRoute = [requireHelperEnabled, requireAuth, browserPrintRateLimiter];
+const operatorRoute = [requireHelperEnabled, requireAuth, helperOperatorLimiter];
 
-router.put("/pair", ...operatorRoute, async (req, res) => {
-  if (!isKey(req.body?.pairingCode)) throw new AppError("Enter the pairing code shown by the Windows helper.", 400);
-  try {
-    await pool.query(
-      `INSERT INTO windows_print_helpers (operator_id, pairing_digest, expires_at)
-       VALUES ($1, $2, clock_timestamp() + interval '12 hours')
-       ON CONFLICT (operator_id) DO UPDATE SET pairing_digest = EXCLUDED.pairing_digest,
-         expires_at = EXCLUDED.expires_at, last_seen = NULL, printers = '[]'
-       WHERE windows_print_helpers.pairing_digest <> EXCLUDED.pairing_digest`,
-      [req.operator.id, req.body.pairingCode]);
-  } catch (error) {
-    if (error.code === "23505") throw new AppError("That code is already paired. Restart the helper for a new code.", 409);
-    throw error;
-  }
-  return sendSuccess(res, 200, "Windows helper paired");
+router.post("/pairing-code", ...operatorRoute, async (req, res) => {
+  return sendSuccess(res, 201, "Pairing code generated", await createCode(req.operator));
+});
+
+router.post("/redeem", requireHelperEnabled, helperRedeemLimiter, async (req, res) => {
+  const header = req.get("authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  return sendSuccess(res, 200, "Windows helper paired", await redeemCode(req.body?.code, token));
 });
 
 router.delete("/pair", ...operatorRoute, async (req, res) => {
-  await pool.query("DELETE FROM windows_print_helpers WHERE operator_id = $1", [req.operator.id]);
+  await revokePairing(req.operator.id);
   return res.sendStatus(204);
 });
 
@@ -59,9 +53,10 @@ router.get("/", ...operatorRoute, async (req, res) => {
 });
 
 async function queueHelperAttempt(job, operator, options) {
-  const { printerName, copies, pageRange } = options ?? {};
+  const { printerName, copies, pageRange, color = "default" } = options ?? {};
   if (!supportedPrinter(printerName)) throw new AppError("Select a printer detected by your helper.", 400);
   if (!Number.isInteger(copies) || copies < 1 || copies > 20) throw new AppError("Choose 1 to 20 copies.", 400);
+  if (!["default", "color", "monochrome"].includes(color)) throw new AppError("Choose a valid color setting.", 400);
   const selection = parsePageRange(pageRange);
 
   // Merge validated, overlapping ranges without expanding a potentially large selection.
@@ -87,10 +82,10 @@ async function queueHelperAttempt(job, operator, options) {
     if (!helper.printers.includes(printerName)) throw new AppError("The selected printer is unavailable.", 409);
     const { rowCount } = await db.query(
       `INSERT INTO browser_print_attempts
-         (job_id, operator_id, helper_digest, helper_printer, helper_range, helper_copies, helper_state)
-       VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED')
+         (job_id, operator_id, helper_digest, helper_printer, helper_range, helper_copies, helper_state, helper_color)
+       VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED', $7)
        ON CONFLICT (job_id) WHERE resolved_at IS NULL DO NOTHING`,
-      [job.id, operator.id, helper.pairing_digest, printerName, range, copies]);
+      [job.id, operator.id, helper.pairing_digest, printerName, range, copies, color]);
     if (!rowCount) throw new AppError("This job already has an unresolved print attempt.", 409);
   });
 }
@@ -113,16 +108,24 @@ async function authenticateHelper(req, res, next) {
   return next();
 }
 
+router.post("/disconnect", requireHelperEnabled, authenticateHelper, async (req, res) => {
+  await pool.query("DELETE FROM windows_print_helpers WHERE operator_id = $1 AND pairing_digest = $2",
+    [req.operator.id, req.helperDigest]);
+  return res.sendStatus(204);
+});
+
 router.post("/poll", requireHelperEnabled, authenticateHelper, async (req, res, next) => {
   const printers = req.body?.printers;
   if (!Array.isArray(printers) || printers.length > maxPrinters || !printers.every(supportedPrinter)) {
     throw new AppError("Invalid Windows printer inventory.", 400);
   }
   const heartbeat = await pool.query(
-    `UPDATE windows_print_helpers SET last_seen = clock_timestamp(), printers = $3
+    `UPDATE windows_print_helpers SET last_seen = clock_timestamp(), printers = $3,
+       expires_at = CASE WHEN expires_at < clock_timestamp() + interval '29 days'
+         THEN clock_timestamp() + interval '30 days' ELSE expires_at END
      WHERE operator_id = $1 AND pairing_digest = $2 AND expires_at > clock_timestamp()`,
     [req.operator.id, req.helperDigest, JSON.stringify(printers)]);
-  if (!heartbeat.rowCount) return res.sendStatus(204);
+  if (!heartbeat.rowCount) return res.sendStatus(401);
   const { rows: [pending] } = await pool.query(
     `SELECT a.id, a.job_id, j.session_id FROM browser_print_attempts a
      JOIN jobs j ON j.id = a.job_id JOIN sessions s ON s.id = j.session_id
@@ -148,7 +151,7 @@ router.post("/poll", requireHelperEnabled, authenticateHelper, async (req, res, 
            AND helper_state = 'QUEUED' AND started_at > clock_timestamp() - interval '45 seconds'
            AND NOT EXISTS (SELECT 1 FROM browser_print_attempts
              WHERE helper_digest = $3 AND resolved_at IS NULL AND helper_state = 'DISPATCHING')
-         RETURNING id, helper_printer AS printer, helper_range AS "pageRange", helper_copies AS copies,
+         RETURNING id, helper_printer AS printer, helper_range AS "pageRange", helper_copies AS copies, helper_color AS color,
            GREATEST(0, LEAST(15000, floor(extract(epoch FROM ($4::timestamptz - clock_timestamp())) * 1000)))::int AS "submitMs"`,
         [pending.id, req.operator.id, req.helperDigest, session.expires_at]);
       return attempt ?? null;

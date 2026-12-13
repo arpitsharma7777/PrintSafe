@@ -165,6 +165,10 @@ const publicReadRateLimiter = limitPublicRequests("public-read", 60_000, 120,
   "Too many requests. Please try again later.");
 const browserPrintRateLimiter = limitPublicRequests("browser-print", 60_000, 30,
   "Too many browser printing requests. Please try again later.", { fallback: false });
+const helperRedeemLimiter = limitPublicRequests("helper-redeem", 60_000, 30,
+  "Too many pairing attempts. Try again in a minute.", { fallback: false });
+const helperOperatorLimiter = limitPublicRequests("helper-operator", 60_000, 30,
+  "Too many helper requests. Try again in a minute.", { fallback: false, keyGenerator: req => req.operator.id });
 const qrRateLimiter = limitPublicRequests("qr-image", 60_000, 30,
   "Too many QR code requests. Please try again later.");
 
@@ -179,6 +183,8 @@ module.exports = {
   registrationVerificationLimiter,
   publicReadRateLimiter,
   browserPrintRateLimiter,
+  helperRedeemLimiter,
+  helperOperatorLimiter,
   qrRateLimiter,
   ResilientRedisStore,
 };

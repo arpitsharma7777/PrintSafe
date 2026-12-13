@@ -4,6 +4,7 @@ import type { DiscoveredPrinter } from "../api/jobs";
 import { useUpdateShopProfile, useUpdateShopSettings } from "../../shop/api/shop";
 import { Card, CardContent, CardHeader, CardTitle } from "../../../components/ui/card";
 import { Button } from "../../../components/ui/button";
+import { WindowsHelperSetup } from "./WindowsHelperSetup";
 
 interface SettingsViewProps {
   shop: Shop | undefined;
@@ -151,9 +152,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </CardTitle>
         </CardHeader>
         <CardContent className="p-5 space-y-4">
-          {browserPrinting ? <p className="text-sm text-slate-500">
-            {windowsHelper ? "Pair the Windows helper and choose a printer in the PDF Preview Dialog."
-              : "Choose a printer installed on this computer from the browser print dialog."}
+          {windowsHelper ? <WindowsHelperSetup /> : browserPrinting ? <p className="text-sm text-slate-500">
+            Choose a printer installed on this computer from the browser print dialog.
           </p> : <>
           <div className="space-y-1">
             <label htmlFor="preferred-printer" className="text-[10px] font-extrabold text-slate-500 uppercase">
