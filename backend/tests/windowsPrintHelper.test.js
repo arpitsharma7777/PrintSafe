@@ -4,7 +4,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { PDFDocument } = require("pdf-lib");
-const { submit, getOrigin } = require("../scripts/windowsPrintHelper");
+const { submit, getOrigin, run } = require("../scripts/windowsPrintHelper");
 const { maxPdfBytes } = require("../src/modules/printer/windowsHelperProtocol");
 
 const printer = "Synthetic Printer";
@@ -72,4 +72,26 @@ test("only a verified HTTPS origin is accepted", () => {
   for (const url of ["http://fixture.invalid", "https://user@fixture.invalid", "https://fixture.invalid/?x=1"]) {
     assert.throws(() => getOrigin(url), /exact HTTPS origin/);
   }
+});
+
+test("polling recovers from a network failure using the same device credential and stops on revocation", async t => {
+  const token = "ab".repeat(32);
+  const stop = new AbortController();
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://fixture.invalid/api/windows-print-helper/poll");
+    assert.equal(options.headers.Authorization, "Bearer " + token);
+    assert.equal(options.redirect, "error");
+    if (++calls === 1) throw new TypeError("synthetic network failure");
+    return new Response(null, { status: calls === 2 ? 204 : 401 });
+  });
+  const states = [];
+  await run({ origin: "https://fixture.invalid", shopSlug: "synthetic-shop", token, stop: stop.signal,
+    getAvailablePrinters: async () => [{ name: "Synthetic printer" }],
+    printPdf: () => assert.fail("No printer submission expected"),
+    waitForPoll: async () => {},
+    report: (state, _message, printers) => states.push([state, printers]),
+  });
+  assert.deepEqual(states, [["offline", []], ["connected", ["Synthetic printer"]], ["revoked", []]]);
+  assert.equal(calls, 3);
 });

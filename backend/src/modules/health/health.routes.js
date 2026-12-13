@@ -34,7 +34,7 @@ async function productionDatabaseReady() {
           (SELECT token_digest, expires_at FROM operator_session_revocations) r,
           (SELECT id, code_digest, email, created_at, expires_at, revoked_at, redeemed_at FROM shop_registration_invites) i
           ${browserPrintingEnabled ? ", (SELECT id, job_id, operator_id, started_at, resolved_at, outcome FROM browser_print_attempts) b" : ""}
-          ${windowsHelperEnabled ? ", (SELECT operator_id, pairing_digest, expires_at, last_seen, printers FROM windows_print_helpers) h, (SELECT helper_digest, helper_state, helper_printer, helper_range, helper_copies, helper_claimed_at FROM browser_print_attempts) hp" : ""}
+          ${windowsHelperEnabled ? ", (SELECT operator_id, pairing_digest, expires_at, last_seen, printers FROM windows_print_helpers) h, (SELECT helper_digest, helper_state, helper_printer, helper_range, helper_copies, helper_claimed_at, helper_color FROM browser_print_attempts) hp, (SELECT operator_id, shop_id, code_digest, expires_at FROM windows_print_pairing_codes) pc" : ""}
         LIMIT 0
       ) SELECT filename FROM schema_migrations WHERE NOT EXISTS (SELECT FROM schema_probe)
           AND (SELECT count(*) FROM pg_index WHERE indisunique AND indisvalid AND indexrelid IN

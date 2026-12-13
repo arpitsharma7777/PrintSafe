@@ -8,6 +8,7 @@ import { QueueStats } from "../features/queue/components/QueueStats";
 import { JobTable } from "../features/queue/components/JobTable";
 import { HistoryView } from "../features/queue/components/HistoryView";
 import { SettingsView } from "../features/queue/components/SettingsView";
+import { WindowsHelperSetup } from "../features/queue/components/WindowsHelperSetup";
 import { useSocket } from "../sockets/socketContext";
 import { useAuthStore } from "../store/authStore";
 import { useUiStore } from "../store/uiStore";
@@ -298,6 +299,7 @@ export const QueuePage: React.FC = () => {
         </header>
 
         <main className="flex-1 min-w-0 p-3 sm:p-6 space-y-6 overflow-y-auto max-w-6xl w-full mx-auto">
+          {sidebarTab === "dashboard" && inventory?.windowsHelperEnabled && <WindowsHelperSetup />}
           {sidebarTab === "dashboard" ? (
             isLoading ? (
               <div className="space-y-6 animate-pulse">

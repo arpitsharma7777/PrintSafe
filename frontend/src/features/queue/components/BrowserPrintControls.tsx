@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
+import { Link } from "react-router-dom";
 import { Button } from "../../../components/ui/button";
 import { apiClient } from "../../../lib/apiClient";
 import { useAuthStore } from "../../../store/authStore";
 import type { ApiResponse } from "../../../types";
-import type { PrintOptions } from "../api/jobs";
+import { useWindowsHelper, helperPrinterKey, type PrintOptions } from "../api/jobs";
 
 interface Attempt {
   id: string;
@@ -16,12 +17,6 @@ interface Attempt {
 }
 
 type Outcome = "OPERATOR_CONFIRMED_PRINTED" | "OPERATOR_CONFIRMED_CANCELLED";
-
-interface HelperStatus {
-  online: boolean;
-  paired: boolean;
-  printers: string[];
-}
 
 function directStatus(attempt: Attempt) {
   switch (attempt.helper_state) {
@@ -37,8 +32,6 @@ function directStatus(attempt: Attempt) {
     default: return "Check the physical output before confirming.";
   }
 }
-
-const helperUrl = "/windows-print-helper";
 
 export function BrowserPrintControls({ jobId, canStart, directOptions }: {
   jobId: string;
@@ -57,15 +50,12 @@ export function BrowserPrintControls({ jobId, canStart, directOptions }: {
     retry: false,
     refetchInterval: directOptions ? 10000 : false,
   });
-  const helper = useQuery({
-    queryKey: ["windows-print-helper", operatorId],
-    enabled: !!directOptions && !!operatorId,
-    queryFn: async ({ signal }) => (await apiClient.get<ApiResponse<HelperStatus>>(helperUrl, { signal })).data.data,
-    refetchInterval: directOptions ? 10000 : false,
-    retry: false,
+  const helper = useWindowsHelper(!!directOptions);
+  const [selectedPrinter, setPrinter] = useState(() => {
+    try { return localStorage.getItem(helperPrinterKey(operatorId)) ?? ""; } catch { return ""; }
   });
-  const [pairingCode, setPairingCode] = useState("");
-  const [printer, setPrinter] = useState("");
+  const printer = helper.data?.printers.includes(selectedPrinter) ? selectedPrinter : "";
+  const [color, setColor] = useState("default");
   const printWindow = useRef<Window | null>(null);
   const objectUrl = useRef<string | null>(null);
   const operation = useRef<AbortController | null>(null);
@@ -118,17 +108,9 @@ export function BrowserPrintControls({ jobId, canStart, directOptions }: {
     const options = directOptions?.();
     if (!options) return;
     void run(async signal => {
-      await apiClient.post(`/jobs/${jobId}/windows-print`, { ...options, printerName: printer }, { signal });
+      await apiClient.post(`/jobs/${jobId}/windows-print`, { ...options, printerName: printer, color }, { signal });
       if (!signal.aborted) setMessage("Request sent to the Windows helper.");
     }, "Could not confirm this request. Check the recorded attempt before trying again.");
-  }
-
-  function pairHelper() {
-    void run(async signal => {
-      await apiClient.put(helperUrl + "/pair", { pairingCode: pairingCode.trim() }, { signal });
-      setPairingCode("");
-      await helper.refetch();
-    }, "Could not pair the Windows helper.");
   }
 
   function openDocument() {
@@ -185,13 +167,22 @@ export function BrowserPrintControls({ jobId, canStart, directOptions }: {
         <>
           {!helper.data?.online && <p role="status">{helper.isError ? "Could not check the Windows helper."
             : helper.data?.paired ? "Windows helper offline. Start it on the computer connected to your printers."
-            : "Start the Windows helper and enter its pairing code."}</p>}
+            : "Install and pair the Windows helper in Printer Settings."}</p>}
+          {!helper.data?.online && <Link to="/dashboard?view=settings" className="underline">Open Printer Settings</Link>}
           {helper.data?.online && !helper.data.printers.length && <p role="status">No Windows printers detected.</p>}
           {helper.data?.online && helper.data.printers.length > 0 && <label className="block space-y-1">
             <span>Printer</span>
             <select value={printer} onChange={event => setPrinter(event.target.value)} className="block w-full rounded border bg-transparent p-2">
               <option value="">Select a Windows printer</option>
               {helper.data.printers.map(name => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>}
+          {helper.data?.online && helper.data.printers.length > 0 && <label className="block space-y-1">
+            <span>Color</span>
+            <select value={color} onChange={event => setColor(event.target.value)} className="block w-full rounded border bg-transparent p-2">
+              <option value="default">Printer default</option>
+              <option value="color">Color</option>
+              <option value="monochrome">Black and white</option>
             </select>
           </label>}
           <Button disabled={busy || !canStart || !helper.data?.online || !helper.data.printers.includes(printer)} onClick={sendDirect}>Print</Button>
@@ -202,20 +193,6 @@ export function BrowserPrintControls({ jobId, canStart, directOptions }: {
           <Button onClick={openDocument} disabled={busy}>Open PDF for printing</Button>
         </>
       )}
-      {directOptions && !helper.data?.online && <div className="flex flex-wrap items-end gap-2">
-        <label className="space-y-1">
-          <span>Windows helper pairing code</span>
-          <input value={pairingCode} onChange={event => setPairingCode(event.target.value)} maxLength={80}
-            autoComplete="off" spellCheck={false} className="block w-full rounded border bg-transparent px-2 py-1" />
-        </label>
-        <Button variant="outline" disabled={busy || !/^[0-9a-f]{64}$/.test(pairingCode.trim())} onClick={pairHelper}>Pair helper</Button>
-      </div>}
-      {directOptions && helper.data?.paired && <Button variant="outline" disabled={busy} onClick={() => {
-        void run(async signal => {
-          await apiClient.delete(helperUrl + "/pair", { signal });
-          await helper.refetch();
-        }, "Could not disconnect the Windows helper.");
-      }}>Disconnect helper</Button>}
       {message && <p role="status">{message}</p>}
     </div>
   );
