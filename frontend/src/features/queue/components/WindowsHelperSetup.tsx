@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
+import { Download, Printer, RefreshCw } from "lucide-react";
 import { Button } from "../../../components/ui/button";
 import { apiClient } from "../../../lib/apiClient";
 import { useAuthStore } from "../../../store/authStore";
@@ -28,7 +29,7 @@ export function WindowsHelperSetup() {
   }, [ticket]);
 
   const action = useMutation({
-    mutationFn: async (kind: "generate" | "disconnect") => {
+    mutationFn: async (kind: "generate" | "reconnect" | "disconnect") => {
       if (kind === "disconnect") {
         await apiClient.delete(helperPath + "/pair");
         return;
@@ -40,54 +41,97 @@ export function WindowsHelperSetup() {
     onSuccess: (value) => {
       setNow(performance.now());
       setTicket(value);
-      setNotice(value ? "Paste the code into PrintSafe Helper and click Connect." : "Helper disconnected. Generate a new code to reconnect.");
+      setNotice(value ? "" : "Helper disconnected. Generate a new code to reconnect.");
       void cache.invalidateQueries({ queryKey: helperStatusKey(operatorId) });
     },
     onError: e => setNotice(isAxiosError(e) ? e.response?.data?.message || "Could not update helper pairing." : "Could not update helper pairing."),
   });
-  const status = helper.isError ? "Cannot reach the helper status service." : helper.isPending ? "Checking helper connection…"
-    : helper.data?.online ? helper.data.printers.length ? "Connected" : "Connected. No supported printers detected."
-      : helper.data?.paired ? "Disconnected. Open PrintSafe Helper on your Windows PC."
-        : "No helper paired.";
-  const printers = helper.data?.online ? helper.data.printers : [];
+  const online = helper.data?.online === true;
+  const paired = helper.data?.paired === true;
+  const status = helper.isError ? "Connection status unavailable" : helper.isPending ? "Checking connection…"
+    : online ? "Helper connected" : paired ? "Helper offline" : "Helper disconnected";
+  const printers = helper.data?.printers ?? [];
+  const showCode = ticket && (!online || action.variables === "reconnect");
 
-  return <section className="space-y-3 rounded-xl border p-4 text-sm" aria-label="Windows printer setup">
-    <h2 className="font-semibold">Windows printer setup</h2>
-    <p role="status">{status}</p>
-    <ol className="list-decimal space-y-1 pl-5">
-      <li>Download and open the installer on the Windows PC connected to your printers.</li>
-      <li>Generate a pairing code and copy it.</li>
-      <li>In PrintSafe Helper, click <strong>Paste Code</strong>, then <strong>Connect</strong>.</li>
-    </ol>
-    <div className="flex flex-wrap gap-2">
-      <Button asChild variant="outline"><a href={installer}>Download PrintSafe Helper</a></Button>
-      <Button type="button" disabled={action.isPending} onClick={() => action.mutate("generate")}>Generate Pairing Code</Button>
-      {helper.data?.paired && <Button type="button" variant="outline" disabled={action.isPending}
-        onClick={() => action.mutate("disconnect")}>Disconnect helper</Button>}
+  return <div className="overflow-hidden rounded-xl border bg-card text-sm shadow-sm">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-4 sm:px-6">
+      <p role="status" className="flex items-center gap-2 font-semibold">
+        <span aria-hidden="true" className={`h-2 w-2 rounded-full ${online && !helper.isError ? "bg-blue-500" : "bg-slate-400"}`} />
+        {status}
+      </p>
+      <Button type="button" variant="outline" size="sm" disabled={helper.isFetching} onClick={() => void helper.refetch()}>
+        <RefreshCw aria-hidden="true" className="h-4 w-4" />
+        {online ? "Refresh printers" : "Check connection"}
+      </Button>
     </div>
-    <p className="text-xs text-slate-500">The unsigned x64 installer may trigger a Windows warning. Download it from this page or the official release.</p>
-    {ticket && seconds > 0 && <div className="flex flex-wrap items-center gap-2">
-      <code className="select-all break-all rounded bg-muted px-2 py-1">{ticket.code}</code>
-      <Button size="sm" variant="outline" onClick={async () => {
-        if (performance.now() >= ticket.deadline) return;
-        try { await navigator.clipboard.writeText(ticket.code); setNotice("Pairing code copied."); }
-        catch { setNotice("Clipboard unavailable. Select and copy the displayed code."); }
-      }}>Copy Code</Button>
-      <span aria-label="Time until code expires">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>
-    </div>}
-    {ticket && !seconds && <p>Code expired. Generate another one.</p>}
-    {printers.length > 0 && <label className="block max-w-sm space-y-1">
-      <span>Printer for PDF Preview</span>
-      <select className="block w-full rounded border bg-transparent p-2" value={printers.includes(preferred) ? preferred : ""}
-        onChange={event => {
-          const value = event.target.value;
-          setPreferred(value);
-          try { localStorage.setItem(helperPrinterKey(operatorId), value); } catch { setNotice("Could not save printer selection in this browser."); }
-        }}>
-        <option value="">Choose in PDF Preview</option>
-        {printers.map(name => <option key={name}>{name}</option>)}
-      </select>
-    </label>}
-    {notice && <p role="status">{notice}</p>}
-  </section>;
+    <div className="space-y-5 px-4 py-5 sm:px-6">
+      {online ? <>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <div className="min-w-0 space-y-2">
+            <h3 className="font-semibold">Detected printers</h3>
+            {printers.length ? <ul className="divide-y rounded-lg border">
+              {printers.map(name => <li key={name} className="flex min-w-0 items-center gap-2 px-3 py-2.5">
+                <Printer aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                <span className="break-all">{name}</span>
+              </li>)}
+            </ul> : <p className="text-muted-foreground">No printers detected. Check that Windows can see your printer, then refresh.</p>}
+          </div>
+          <label className="block min-w-0 space-y-2">
+            <span className="font-semibold">Default printer</span>
+            <select className="block h-9 w-full rounded-lg border bg-background px-3 disabled:opacity-60"
+              disabled={!printers.length} value={printers.includes(preferred) ? preferred : ""}
+              onChange={event => {
+                const value = event.target.value;
+                setPreferred(value);
+                try {
+                  localStorage.setItem(helperPrinterKey(operatorId), value);
+                  setNotice(value ? "Default printer saved." : "Default printer cleared.");
+                } catch { setNotice("Could not save the default printer in this browser."); }
+              }}>
+              <option value="">Choose in PDF Preview</option>
+              {printers.map(name => <option key={name}>{name}</option>)}
+            </select>
+            <span className="block text-xs text-muted-foreground">Used as your initial selection in PDF Preview.</span>
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-2 border-t pt-4">
+          <Button type="button" variant="outline" disabled={action.isPending}
+            onClick={() => action.mutate("reconnect")}>Reconnect helper</Button>
+          <Button type="button" variant="outline" disabled={action.isPending}
+            onClick={() => action.mutate("disconnect")}>Disconnect helper</Button>
+        </div>
+      </> : !helper.isPending && <>
+        {paired && <p className="text-muted-foreground">Open PrintSafe Helper on the paired PC. It reconnects automatically when online.</p>}
+        <ol className="list-decimal space-y-4 pl-5 marker:font-semibold marker:text-primary">
+          <li className="space-y-2">
+            <p>Install the helper on the Windows PC connected to your printers.</p>
+            <Button asChild variant="outline">
+              <a href={installer}><Download aria-hidden="true" className="h-4 w-4" />Download PrintSafe Helper</a>
+            </Button>
+            <p className="text-xs text-muted-foreground">Windows may warn you before opening the unsigned x64 installer.</p>
+          </li>
+          <li className="space-y-2">
+            <p>Generate and copy a pairing code.</p>
+            <Button type="button" disabled={action.isPending} onClick={() => action.mutate("generate")}>Generate Pairing Code</Button>
+          </li>
+          <li>In PrintSafe Helper, click <strong>Paste Code</strong>, then <strong>Connect</strong>.</li>
+        </ol>
+        {paired && <Button type="button" variant="outline" disabled={action.isPending}
+          onClick={() => action.mutate("disconnect")}>Disconnect helper</Button>}
+      </>}
+      {showCode && <div className="space-y-2 rounded-lg border bg-blue-50/60 p-3 dark:bg-blue-950/20">
+        {online && <p>Paste the new code into the helper and click Connect. This replaces the current connection when the code is used.</p>}
+        {seconds > 0 ? <div className="flex flex-wrap items-center gap-2">
+          <code className="select-all break-all rounded bg-background px-2 py-1">{ticket.code}</code>
+          <Button type="button" size="sm" variant="outline" onClick={async () => {
+            if (performance.now() >= ticket.deadline) return;
+            try { await navigator.clipboard.writeText(ticket.code); setNotice("Pairing code copied."); }
+            catch { setNotice("Clipboard unavailable. Select and copy the displayed code."); }
+          }}>Copy Code</Button>
+          <span className="text-xs tabular-nums text-muted-foreground">Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>
+        </div> : <p>Code expired. Generate another one.</p>}
+      </div>}
+      {notice && <p role="status" className="text-muted-foreground">{notice}</p>}
+    </div>
+  </div>;
 }

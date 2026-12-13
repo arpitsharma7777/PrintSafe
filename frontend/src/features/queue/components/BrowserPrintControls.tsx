@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { Button } from "../../../components/ui/button";
 import { apiClient } from "../../../lib/apiClient";
 import { useAuthStore } from "../../../store/authStore";
+import { useUiStore } from "../../../store/uiStore";
 import type { ApiResponse } from "../../../types";
 import { useWindowsHelper, helperPrinterKey, type PrintOptions } from "../api/jobs";
 
@@ -41,6 +42,7 @@ export function BrowserPrintControls({ jobId, canStart, directOptions }: {
   const url = `/jobs/${jobId}/browser-print`;
   const queryClient = useQueryClient();
   const operatorId = useAuthStore(state => state.session?.operator.id);
+  const setActivePreviewJobId = useUiStore(state => state.setActivePreviewJobId);
   const { data: attempt, isPending, isError, refetch } = useQuery({
     queryKey: ["browser-print", operatorId, jobId],
     queryFn: async ({ signal }) => {
@@ -167,8 +169,9 @@ export function BrowserPrintControls({ jobId, canStart, directOptions }: {
         <>
           {!helper.data?.online && <p role="status">{helper.isError ? "Could not check the Windows helper."
             : helper.data?.paired ? "Windows helper offline. Start it on the computer connected to your printers."
-            : "Install and pair the Windows helper in Printer Settings."}</p>}
-          {!helper.data?.online && <Link to="/dashboard?view=settings" className="underline">Open Printer Settings</Link>}
+            : "Install and pair the Windows helper on the Printers page."}</p>}
+          {!helper.data?.online && <Link to="?view=printers" onClick={() => setActivePreviewJobId(null)}
+            className="underline">Open Printers</Link>}
           {helper.data?.online && !helper.data.printers.length && <p role="status">No Windows printers detected.</p>}
           {helper.data?.online && helper.data.printers.length > 0 && <label className="block space-y-1">
             <span>Printer</span>
