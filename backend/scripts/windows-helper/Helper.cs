@@ -14,13 +14,23 @@ internal static class Helper
 {
     internal static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PrintSafeHelper");
     internal static readonly string Instance = @"Local\PrintSafeHelper-" + WindowsIdentity.GetCurrent().User.Value;
-    internal const string Settings = "https://printsafe-37hd.onrender.com/dashboard?view=settings";
+    internal const string Settings = "https://printsafe-37hd.onrender.com/dashboard?view=printers";
 
     [STAThread]
     private static int Main(string[] args)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (args.Length == 2 && args[0] == "--verify-restart")
+        {
+            try
+            {
+                var restored = Device.Load(Path.Combine(Path.GetFullPath(args[1]), "device-test.dat"));
+                return restored != null && restored.slug == null && restored.disconnectPending &&
+                    restored.pairingCode == "AQIDBAUGBwgJCgsMDQ4PEA" ? 0 : 2;
+            }
+            catch { return 3; }
+        }
         if (args.Length == 2 && args[0] == "--verify-gui")
         {
             try
@@ -29,7 +39,12 @@ internal static class Helper
                 var device = new Device { token = Device.NewToken(), slug = "test", name = "Synthetic shop" };
                 Device.Save(file, device);
                 if (Device.Load(file).token != device.token || Encoding.UTF8.GetString(File.ReadAllBytes(file)).Contains(device.token)) return 2;
-                File.Delete(file);
+                device.slug = null;
+                device.pairingCode = "AQIDBAUGBwgJCgsMDQ4PEA";
+                device.disconnectPending = true;
+                Device.Save(file, device);
+                var pending = Device.Load(file);
+                if (pending.slug != null || pending.pairingCode != device.pairingCode || !pending.disconnectPending) return 2;
                 using (var window = new Setup(null, true))
                 {
                     int result = 3;
@@ -65,6 +80,8 @@ public sealed class Device
     public string token { get; set; }
     public string slug { get; set; }
     public string name { get; set; }
+    public string pairingCode { get; set; }
+    public bool disconnectPending { get; set; }
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("PrintSafe Helper v1");
 
     internal static string NewToken()
@@ -80,7 +97,8 @@ public sealed class Device
         try
         {
             var device = new JavaScriptSerializer().Deserialize<Device>(Encoding.UTF8.GetString(clear));
-            if (device == null || !Regex.IsMatch(device.token ?? "", @"\A[a-f0-9]{64}\z") || String.IsNullOrWhiteSpace(device.slug))
+            if (device == null || !Regex.IsMatch(device.token ?? "", @"\A[a-f0-9]{64}\z") ||
+                (String.IsNullOrWhiteSpace(device.slug) && !Regex.IsMatch(device.pairingCode ?? "", @"\A[A-Za-z0-9_-]{22}\z")))
                 throw new InvalidDataException();
             return device;
         }
@@ -114,8 +132,8 @@ internal sealed class Setup : Form
     private readonly string credential = Path.Combine(Helper.Home, "device.dat");
     private readonly TextBox code = new TextBox { Width = 360, MaxLength = 64, AccessibleName = "Pairing code" };
     private readonly Button paste = new Button { Text = "Paste Code", AutoSize = true };
-    private readonly Button connect = new Button { Text = "Connect", AutoSize = true, Enabled = false };
-    private readonly Button disconnect = new Button { Text = "Disconnect", AutoSize = true, Enabled = false };
+    private readonly Button connect = new Button { Text = "Connect Account", AutoSize = true, Enabled = false };
+    private readonly Button disconnect = new Button { Text = "Disconnect Account", AutoSize = true, Enabled = false };
     private readonly Label shop = new Label { Text = "No shop paired", AutoSize = true };
     private readonly Label status = new Label { AutoSize = true, MaximumSize = new Size(445, 0) };
     private readonly ListBox printers = new ListBox { Width = 410, Height = 105, AccessibleName = "Detected printers" };
@@ -162,11 +180,26 @@ internal sealed class Setup : Form
         };
         connect.Click += delegate {
             if (!connect.Enabled) return;
-            StartWorker("pair", new Device { token = Device.NewToken() }, code.Text.Trim());
+            if (device != null) { StartWorker("pair", device, device.pairingCode); return; }
+            var pending = new Device { token = Device.NewToken(), pairingCode = code.Text.Trim() };
+            try { Device.Save(credential, pending); }
+            catch { status.Text = "Windows could not save pairing. Check permissions and try again."; return; }
+            device = pending;
+            StartWorker("pair", device, device.pairingCode);
             code.Clear();
         };
         disconnect.Click += delegate {
+            if (device == null || device.disconnectPending) return;
+            device.disconnectPending = true;
+            try { Device.Save(credential, device); }
+            catch
+            {
+                device.disconnectPending = false;
+                status.Text = "Windows could not save the disconnect request. Disconnect this helper on the Printers page.";
+                return;
+            }
             disconnecting = true;
+            printers.Items.Clear();
             status.Text = "Disconnecting after any current printer submission finishes…";
             if (worker == null) StartDisconnect();
             else RequestStop();
@@ -200,7 +233,9 @@ internal sealed class Setup : Form
                 status.Text = "Saved pairing is unreadable. Paste a new code to replace it.";
                 return;
             }
-            if (device == null) status.Text = "Disconnected. Pair this computer to get started.";
+            if (device == null) status.Text = "Not paired. Paste a pairing code to get started.";
+            else if (device.disconnectPending) { disconnecting = true; StartDisconnect(); }
+            else if (device.slug == null) StartWorker("pair", device, device.pairingCode);
             else StartWorker("run", device, null);
         };
     }
@@ -217,9 +252,12 @@ internal sealed class Setup : Form
     {
         code.Enabled = worker == null && device == null;
         paste.Enabled = code.Enabled;
-        connect.Enabled = code.Enabled && Regex.IsMatch(code.Text.Trim(), @"\A[A-Za-z0-9_-]{22}\z");
-        disconnect.Enabled = device != null && !disconnecting && !quitting;
-        shop.Text = device == null ? "No shop paired" : "Shop: " + device.name;
+        bool pairingPending = device != null && device.slug == null && !device.disconnectPending;
+        connect.Text = pairingPending ? "Retry connection" : "Connect Account";
+        connect.Enabled = !quitting && (pairingPending && worker == null ||
+            code.Enabled && Regex.IsMatch(code.Text.Trim(), @"\A[A-Za-z0-9_-]{22}\z"));
+        disconnect.Enabled = device != null && !device.disconnectPending && !disconnecting && !quitting;
+        shop.Text = device == null || device.slug == null ? "No shop paired" : "Shop: " + device.name;
     }
 
     private void StartWorker(string action, Device identity, string ticket)
@@ -235,7 +273,8 @@ internal sealed class Setup : Form
             start.EnvironmentVariables.Remove(key);
         var child = new Process { StartInfo = start, EnableRaisingEvents = true };
         worker = child;
-        status.Text = action == "disconnect" ? "Disconnecting…" : "Connecting to PrintSafe…";
+        status.Text = action == "disconnect" ? "Disconnecting account…" :
+            action == "run" ? "Reconnecting to PrintSafe…" : "Connecting to PrintSafe…";
         RefreshControls();
         child.ErrorDataReceived += delegate { };
         child.OutputDataReceived += (sender,e) => { if (e.Data != null) OnUi(delegate {
@@ -287,18 +326,18 @@ internal sealed class Setup : Form
         try { message = new JavaScriptSerializer().Deserialize<WorkerMessage>(line); }
         catch (ArgumentException) { return; }
         if (message == null) return;
-        status.Text = message.message;
-        if (message.printers != null)
+        if (!disconnecting || workerAction == "disconnect" || message.state == "revoked") status.Text = message.message;
+        if (message.printers != null && !disconnecting)
         {
             printers.Items.Clear();
             printers.Items.AddRange(message.printers);
         }
         if (message.state == "paired")
         {
-            identity.slug = message.slug;
-            identity.name = message.name;
-            try { Device.Save(credential, identity); device = identity; }
-            catch { status.Text = "Pairing could not be saved. Disconnect in PrintSafe Settings and check Windows permissions."; }
+            var paired = new Device { token = identity.token, slug = message.slug, name = message.name,
+                disconnectPending = identity.disconnectPending };
+            try { Device.Save(credential, paired); device = paired; }
+            catch { status.Text = "Pairing could not be saved. Check Windows permissions, then retry the connection."; }
         }
         else if (message.state == "revoked")
         {
@@ -319,7 +358,7 @@ internal sealed class Setup : Form
     private void StartDisconnect()
     {
         if (device == null) { disconnecting = false; RefreshControls(); return; }
-        StartWorker("disconnect", device, null);
+        StartWorker("disconnect", device, device.pairingCode);
     }
     private void WorkerExited()
     {
@@ -327,11 +366,15 @@ internal sealed class Setup : Form
         worker = null;
         if (quitting) { Close(); return; }
         if (disconnecting && workerAction != "disconnect") { StartDisconnect(); return; }
-        if (workerAction == "pair" && device != null) { StartWorker("run", device, null); return; }
+        if (workerAction == "pair" && device != null && device.slug != null) { StartWorker("run", device, null); return; }
         if (workerAction == "run" && device != null)
         {
             printers.Items.Clear();
             status.Text = "Helper stopped. Quit and open PrintSafe Helper again.";
+        }
+        if (workerAction == "disconnect" && device != null)
+        {
+            status.Text = "Disconnect pending. Reopen the helper to retry server revocation.";
         }
         disconnecting = false;
         RefreshControls();

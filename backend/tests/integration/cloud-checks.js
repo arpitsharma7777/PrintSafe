@@ -177,7 +177,7 @@ async function main() {
       await reconcile();
       await request("/api/health", 200);
       const { verifyWindowsHelper } = require("./windows-helper-checks");
-      await verifyWindowsHelper({ request, json, shop, session, post, pool, pdf, lookup });
+      await verifyWindowsHelper({ request, json, shop, session, post, pool, pdf, lookup, base });
       return;
     }
     if (browserPrint) {

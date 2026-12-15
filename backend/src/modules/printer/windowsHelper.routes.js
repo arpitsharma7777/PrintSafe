@@ -12,7 +12,8 @@ const { getJobPreviewController } = require("../jobs/jobs.controller");
 const { parsePageRange } = require("../jobs/pdfUtils");
 const { maxPdfBytes, maxPrinters, isKey, digest, supportedPrinter } = require("./windowsHelperProtocol");
 const { isValidUuid } = require("../../utils/validators");
-const { createCode, redeemCode, revokePairing } = require("./helperPairing");
+const { createCode, redeemCode, revokePairing, revokeCredential, cancelPendingPairing } = require("./helperPairing");
+const { notifyHelperChanged } = require("../../socket/socket");
 
 const router = express.Router();
 function requireHelperEnabled(req, res, next) {
@@ -28,13 +29,14 @@ router.post("/pairing-code", ...operatorRoute, async (req, res) => {
 });
 
 router.post("/redeem", requireHelperEnabled, helperRedeemLimiter, async (req, res) => {
-  const header = req.get("authorization") ?? "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
-  return sendSuccess(res, 200, "Windows helper paired", await redeemCode(req.body?.code, token));
+  const { id, shop_id, slug, name } = await redeemCode(req.body?.code, bearer(req));
+  notifyHelperChanged({ id, shop_id });
+  return sendSuccess(res, 200, "Windows helper paired", { slug, name });
 });
 
 router.delete("/pair", ...operatorRoute, async (req, res) => {
   await revokePairing(req.operator.id);
+  notifyHelperChanged(req.operator);
   return res.sendStatus(204);
 });
 
@@ -90,28 +92,59 @@ async function queueHelperAttempt(job, operator, options) {
   });
 }
 
-async function authenticateHelper(req, res, next) {
+function bearer(req) {
   const header = req.get("authorization") ?? "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
-  const slug = req.body?.shopSlug;
-  if (!isKey(token) || typeof slug !== "string" || !slug.trim() || slug.length > 255) {
+  return header.startsWith("Bearer ") ? header.slice(7) : "";
+}
+
+async function verifyHelper(req, res, slug) {
+  const token = bearer(req);
+  if (!isKey(token)) throw new AppError("Windows helper pairing required.", 401);
+  const key = digest(token);
+  const { rows: [operator] } = await pool.query(
+    `SELECT o.id, o.shop_id, s.slug, s.name, h.expires_at <= clock_timestamp() AS expired
+     FROM windows_print_helpers h
+     JOIN operators o ON o.id = h.operator_id JOIN shops s ON s.id = o.shop_id
+     WHERE h.pairing_digest = $1 AND o.is_active AND s.is_active AND ($2::text IS NULL OR s.slug = $2)`,
+    [key, slug]);
+  if (!operator || operator.expired) {
+    res.set("X-PrintSafe-Pairing", operator?.expired ? "expired" : "revoked");
     throw new AppError("Windows helper pairing required.", 401);
   }
-  req.helperDigest = digest(token);
-  const { rows: [operator] } = await pool.query(
-    `SELECT o.id, o.shop_id FROM windows_print_helpers h
-     JOIN operators o ON o.id = h.operator_id JOIN shops s ON s.id = o.shop_id
-     WHERE h.pairing_digest = $1 AND h.expires_at > clock_timestamp() AND o.is_active AND s.is_active AND s.slug = $2`,
-    [req.helperDigest, slug]);
-  if (!operator) throw new AppError("Windows helper pairing required.", 401);
+  return { key, operator };
+}
+
+async function authenticateHelper(req, res, next) {
+  const slug = req.body?.shopSlug;
+  if (typeof slug !== "string" || !slug.trim() || slug.length > 255) {
+    throw new AppError("Windows helper pairing required.", 401);
+  }
+  const { key, operator } = await verifyHelper(req, res, slug);
+  req.helperDigest = key;
   req.operator = operator;
   return next();
 }
 
-router.post("/disconnect", requireHelperEnabled, authenticateHelper, async (req, res) => {
-  await pool.query("DELETE FROM windows_print_helpers WHERE operator_id = $1 AND pairing_digest = $2",
-    [req.operator.id, req.helperDigest]);
-  return res.sendStatus(204);
+router.post("/identity", requireHelperEnabled, helperRedeemLimiter, async (req, res) => {
+  const { operator: { slug, name } } = await verifyHelper(req, res, null);
+  return sendSuccess(res, 200, "Windows helper paired", { slug, name });
+});
+
+router.post("/disconnect", requireHelperEnabled, async (req, res, next) => {
+  if (req.body?.pairingCode === undefined) {
+    // Revocation is idempotent, including for expired or already removed credentials.
+    const operator = await revokeCredential(bearer(req));
+    if (operator) notifyHelperChanged(operator);
+    return res.sendStatus(204);
+  }
+  return helperRedeemLimiter(req, res, async error => {
+    if (error) return next(error);
+    try {
+      const operator = await cancelPendingPairing(req.body.pairingCode, bearer(req));
+      if (operator) notifyHelperChanged(operator);
+      res.sendStatus(204);
+    } catch (failure) { next(failure); }
+  });
 });
 
 router.post("/poll", requireHelperEnabled, authenticateHelper, async (req, res, next) => {
@@ -120,12 +153,19 @@ router.post("/poll", requireHelperEnabled, authenticateHelper, async (req, res, 
     throw new AppError("Invalid Windows printer inventory.", 400);
   }
   const heartbeat = await pool.query(
-    `UPDATE windows_print_helpers SET last_seen = clock_timestamp(), printers = $3,
-       expires_at = CASE WHEN expires_at < clock_timestamp() + interval '29 days'
-         THEN clock_timestamp() + interval '30 days' ELSE expires_at END
-     WHERE operator_id = $1 AND pairing_digest = $2 AND expires_at > clock_timestamp()`,
+    `WITH previous AS (
+       SELECT operator_id, last_seen, printers FROM windows_print_helpers
+       WHERE operator_id=$1 AND pairing_digest=$2 AND expires_at > clock_timestamp() FOR UPDATE
+     )
+     UPDATE windows_print_helpers h SET last_seen=clock_timestamp(), printers=$3,
+       expires_at=CASE WHEN h.expires_at < clock_timestamp() + interval '29 days'
+         THEN clock_timestamp() + interval '30 days' ELSE h.expires_at END
+     FROM previous p WHERE h.operator_id=p.operator_id
+     RETURNING p.last_seen IS NULL OR p.last_seen <= clock_timestamp() - interval '35 seconds'
+       OR p.printers IS DISTINCT FROM h.printers AS changed`,
     [req.operator.id, req.helperDigest, JSON.stringify(printers)]);
-  if (!heartbeat.rowCount) return res.sendStatus(401);
+  if (!heartbeat.rowCount) return res.set("X-PrintSafe-Pairing", "revoked").sendStatus(401);
+  if (heartbeat.rows[0].changed) notifyHelperChanged(req.operator);
   const { rows: [pending] } = await pool.query(
     `SELECT a.id, a.job_id, j.session_id FROM browser_print_attempts a
      JOIN jobs j ON j.id = a.job_id JOIN sessions s ON s.id = j.session_id
@@ -157,14 +197,46 @@ router.post("/poll", requireHelperEnabled, authenticateHelper, async (req, res, 
       return attempt ?? null;
     });
   if (!instructions) return res.sendStatus(204);
-  res.set("X-PrintSafe-Dispatch", Buffer.from(JSON.stringify(instructions)).toString("base64url"));
-  req.params.jobId = pending.job_id;
-  return getJobPreviewController(req, res, next);
+  // Serialize new document transfers with credential removal. A revocation that wins
+  // this lock prevents any bytes from being sent. Bound a transfer holding the lock.
+  let transfer;
+  let timer;
+  try {
+    req.params.jobId = pending.job_id;
+    return await getJobPreviewController(req, res, next, async () => {
+      if (res.destroyed) return;
+      transfer = await pool.connect();
+      await transfer.query("BEGIN");
+      const active = await transfer.query(
+        `SELECT 1 FROM windows_print_helpers WHERE operator_id=$1 AND pairing_digest=$2
+         AND expires_at > clock_timestamp() FOR SHARE`, [req.operator.id, req.helperDigest]);
+      if (!active.rowCount) {
+        res.set("X-PrintSafe-Pairing", "revoked");
+        throw new AppError("Windows helper pairing required.", 401);
+      }
+      if (res.destroyed) return;
+      timer = setTimeout(() => res.destroy(), 15000);
+      res.set("X-PrintSafe-Dispatch", Buffer.from(JSON.stringify(instructions)).toString("base64url"));
+    });
+  } finally {
+    clearTimeout(timer);
+    transfer?.release(true);
+  }
 });
 
 router.post("/attempts/:attemptId", requireHelperEnabled, authenticateHelper, async (req, res) => {
   const { attemptId } = req.params;
   const { state } = req.body;
+  if (isValidUuid(attemptId) && state === "AUTHORIZE") {
+    const { rowCount } = await pool.query(
+      `SELECT 1 FROM browser_print_attempts a JOIN windows_print_helpers h ON h.operator_id=a.operator_id
+       JOIN jobs j ON j.id=a.job_id JOIN sessions s ON s.id=j.session_id
+       WHERE a.id=$1 AND a.operator_id=$2 AND a.helper_digest=$3 AND h.pairing_digest=$3
+         AND h.expires_at > clock_timestamp() AND a.resolved_at IS NULL AND a.helper_state='DISPATCHING'
+         AND s.shop_id=$4 AND s.status='ACTIVE' AND s.expires_at > clock_timestamp()
+         AND j.status IN ('PENDING','FAILED')`, [attemptId, req.operator.id, req.helperDigest, req.operator.shop_id]);
+    return res.sendStatus(rowCount ? 204 : 409);
+  }
   if (!isValidUuid(attemptId) || !["ACCEPTED", "NOT_SUBMITTED", "REVIEW"].includes(state)) {
     throw new AppError("Invalid helper outcome.", 400);
   }

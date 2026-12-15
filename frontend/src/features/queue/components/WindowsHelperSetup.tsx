@@ -8,7 +8,7 @@ import { useAuthStore } from "../../../store/authStore";
 import type { ApiResponse } from "../../../types";
 import { helperPath, helperPrinterKey, helperStatusKey, useWindowsHelper } from "../api/jobs";
 
-const installer = "https://github.com/arpitsharma7777/PrintSafe/releases/download/windows-helper-v1.0.0/PrintSafe-Helper-Setup.exe";
+const installer = "https://github.com/arpitsharma7777/PrintSafe/releases/download/windows-helper-v1.1.0/PrintSafe-Helper-Setup.exe";
 type Ticket = { code: string; validForSeconds: number };
 
 export function WindowsHelperSetup() {
@@ -44,12 +44,19 @@ export function WindowsHelperSetup() {
       setNotice(value ? "" : "Helper disconnected. Generate a new code to reconnect.");
       void cache.invalidateQueries({ queryKey: helperStatusKey(operatorId) });
     },
-    onError: e => setNotice(isAxiosError(e) ? e.response?.data?.message || "Could not update helper pairing." : "Could not update helper pairing."),
+    onError: (e, kind) => {
+      if (kind === "disconnect") {
+        setNotice("Disconnection was not confirmed. Check the connection or try again.");
+        void cache.invalidateQueries({ queryKey: helperStatusKey(operatorId) });
+      } else setNotice(isAxiosError(e) ? e.response?.data?.message || "Could not create a pairing code." : "Could not create a pairing code.");
+    },
   });
   const online = helper.data?.online === true;
   const paired = helper.data?.paired === true;
-  const status = helper.isError ? "Connection status unavailable" : helper.isPending ? "Checking connection…"
-    : online ? "Helper connected" : paired ? "Helper offline" : "Helper disconnected";
+  const status = action.isPending && action.variables === "disconnect" ? "Disconnecting helper…"
+    : helper.isError ? "Connection status unavailable" : helper.isPending ? "Checking connection…"
+    : online ? "Helper connected" : paired ? "Helper temporarily offline" : ticket && seconds > 0
+      ? "Waiting for the helper to connect" : "Helper disconnected";
   const printers = helper.data?.printers ?? [];
   const showCode = ticket && (!online || action.variables === "reconnect");
 
@@ -98,7 +105,7 @@ export function WindowsHelperSetup() {
           <Button type="button" variant="outline" disabled={action.isPending}
             onClick={() => action.mutate("reconnect")}>Reconnect helper</Button>
           <Button type="button" variant="outline" disabled={action.isPending}
-            onClick={() => action.mutate("disconnect")}>Disconnect helper</Button>
+            onClick={() => action.mutate("disconnect")}>Disconnect Helper</Button>
         </div>
       </> : !helper.isPending && <>
         {paired && <p className="text-muted-foreground">Open PrintSafe Helper on the paired PC. It reconnects automatically when online.</p>}
@@ -117,7 +124,7 @@ export function WindowsHelperSetup() {
           <li>In PrintSafe Helper, click <strong>Paste Code</strong>, then <strong>Connect</strong>.</li>
         </ol>
         {paired && <Button type="button" variant="outline" disabled={action.isPending}
-          onClick={() => action.mutate("disconnect")}>Disconnect helper</Button>}
+          onClick={() => action.mutate("disconnect")}>Disconnect Helper</Button>}
       </>}
       {showCode && <div className="space-y-2 rounded-lg border bg-blue-50/60 p-3 dark:bg-blue-950/20">
         {online && <p>Paste the new code into the helper and click Connect. This replaces the current connection when the code is used.</p>}

@@ -81,7 +81,7 @@ const inlinePdfDisposition = (originalFilename) => {
   return `inline; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 };
 
-const getJobPreviewController = async (req, res, next) => {
+const getJobPreviewController = async (req, res, next, beforeStream) => {
   try {
     const { jobId } = req.params;
 
@@ -102,6 +102,7 @@ const getJobPreviewController = async (req, res, next) => {
     }
 
     try {
+      await beforeStream?.();
       if (res.destroyed) return;
       res.setHeader("Cache-Control", "private, no-store");
       res.setHeader("Content-Type", "application/pdf");

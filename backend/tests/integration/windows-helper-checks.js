@@ -1,10 +1,11 @@
 const assert = require("node:assert/strict");
 const { createHash, randomBytes } = require("node:crypto");
 const fs = require("node:fs/promises");
+const { io } = require("socket.io-client");
 const { digest } = require("../../src/modules/printer/windowsHelperProtocol");
 const { submit } = require("../../scripts/windowsPrintHelper");
 
-async function verifyWindowsHelper({ request, json, shop, session, post, pool, pdf, lookup }) {
+async function verifyWindowsHelper({ request, json, shop, session, post, pool, pdf, lookup, base }) {
   const shopSlug = "windows-printer-owner";
   const owner = await shop(shopSlug);
   const other = await shop("other-shop");
@@ -24,8 +25,11 @@ async function verifyWindowsHelper({ request, json, shop, session, post, pool, p
   const queue = (expected, changes, headers) => op(route + "/windows-print", expected, "POST",
     { printerName: printer, pageRange: "1,1", copies: 2, ...changes }, headers);
   await poll(401);
-  const generate = () => json(helper + "/pairing-code", 201, options("POST", owner.headers, {}));
-  const redeem = (code, expected) => op(helper + "/redeem", expected, "POST", { code }, { Authorization: "Bearer " + token });
+  const generate = (headers = owner.headers) => json(helper + "/pairing-code", 201, options("POST", headers, {}));
+  const redeem = (code, expected, credential = token) =>
+    op(helper + "/redeem", expected, "POST", { code }, { Authorization: "Bearer " + credential });
+  const device = (path, expected, body, credential = token) =>
+    op(helper + path, expected, "POST", body, { Authorization: "Bearer " + credential });
   await op(helper + "/pairing-code", 401, "POST", {}, {});
   const superseded = await generate();
   const expiredCode = await generate();
@@ -80,6 +84,8 @@ async function verifyWindowsHelper({ request, json, shop, session, post, pool, p
   let temporaryFile;
   const result = await submit(response, instruction, {
     root: process.cwd(), printers: [printer], maySubmit: () => true,
+    authorizeSubmission: async () => (await device("/attempts/" + instruction.id, 204,
+      { shopSlug, state: "AUTHORIZE" })).ok,
     printPdf: async (file, name, settings) => {
       submissions++;
       temporaryFile = file;
@@ -131,10 +137,83 @@ async function verifyWindowsHelper({ request, json, shop, session, post, pool, p
   await op(uncertainRoute + "/browser-print/" + lostAttempt.id, 409, "PATCH", outcome("CANCELLED"));
   assert.equal((await json(uncertainRoute + "/browser-print", 200, { headers: owner.headers })).attempt.claim_stale, true);
 
-  const toRevoke = await generate();
-  await op(helper + "/pair", 204, "DELETE");
-  await poll(401);
-  await redeem(toRevoke.code, 400);
+  const sockets = [owner, other, null].map(account => io(base, {
+    autoConnect: false, reconnection: false, forceNew: true,
+    auth: account ? { authorization: account.headers.Authorization } : {},
+  }));
+  const waitFor = (socket, event) => new Promise((resolve, reject) => {
+    const received = (...args) => { clearTimeout(timer); resolve(args); };
+    const timer = setTimeout(() => {
+      socket.off(event, received); reject(new Error("Missing fixture socket event " + event));
+    }, 5000);
+    socket.once(event, received);
+  });
+  const events = [0, 0, 0];
+  let toRevoke;
+  try {
+    const subscribed = sockets.map((socket, i) => {
+      socket.on("helper:changed", () => events[i]++);
+      const ready = waitFor(socket, i === 2 ? "connect" : "shop:joined");
+      socket.connect();
+      return ready;
+    });
+    await Promise.all(subscribed);
+    toRevoke = await generate();
+    const ownerRevoke = waitFor(sockets[0], "helper:changed");
+    await op(helper + "/pair", 204, "DELETE");
+    await ownerRevoke;
+    assert.deepEqual(events, [1, 0, 0]);
+    await poll(401);
+    await device("/attempts/" + lostAttempt.id, 401, { shopSlug, state: "AUTHORIZE" });
+    await device("/attempts/" + lostAttempt.id, 401, { shopSlug, state: "ACCEPTED" });
+    assert.equal((await pool.query("SELECT helper_state FROM browser_print_attempts WHERE id=$1", [lostAttempt.id])).rows[0].helper_state, "DISPATCHING");
+    await redeem(toRevoke.code, 400);
+
+    const next = randomBytes(32).toString("hex");
+    const otherCode = await generate(other.headers);
+    const otherPair = waitFor(sockets[1], "helper:changed");
+    await redeem(otherCode.code, 200, next);
+    await otherPair;
+    const { data: recovered } = await (await device("/identity", 200, {}, next)).json();
+    assert.equal(recovered.slug, "other-shop");
+    await poll(401, next, shopSlug);
+    const otherOnline = waitFor(sockets[1], "helper:changed");
+    await poll(204, next, "other-shop");
+    await otherOnline;
+    await poll(204, next, "other-shop"); // An ordinary heartbeat avoids a redundant notification.
+    assert.equal((await json(helper, 200, { headers: owner.headers })).online, false);
+    await poll(401);
+    const otherRevoke = waitFor(sockets[1], "helper:changed");
+    await device("/disconnect", 204, { shopSlug: "other-shop" }, next);
+    await otherRevoke;
+    await device("/disconnect", 204, { shopSlug: "other-shop" }, next);
+    assert.deepEqual(events, [1, 3, 0]);
+    await poll(401, next, "other-shop");
+    assert.equal((await json(helper, 200, { headers: other.headers })).paired, false);
+
+    const final = randomBytes(32).toString("hex");
+    const back = await generate();
+    await redeem(back.code, 200, final);
+    await poll(204, final);
+    await poll(401, final, "other-shop");
+    await op(uncertainRoute + "/windows-print", 409, "POST", allPages);
+    await pool.query("UPDATE windows_print_helpers SET expires_at=clock_timestamp()-interval '1 second' WHERE pairing_digest=$1", [digest(final)]);
+    assert.equal((await poll(401, final)).headers.get("x-printsafe-pairing"), "expired");
+
+    // If a redemption response is lost, disconnect with the protected ticket and
+    // credential. The ticket can never create a replacement device afterward.
+    const pending = await generate();
+    const pendingToken = randomBytes(32).toString("hex");
+    await redeem(pending.code, 200, pendingToken);
+    await device("/disconnect", 204, { pairingCode: pending.code }, pendingToken);
+    await device("/identity", 401, {}, pendingToken);
+    await redeem(pending.code, 400, pendingToken);
+    const unused = await generate();
+    await device("/disconnect", 204, { pairingCode: unused.code }, pendingToken);
+    await redeem(unused.code, 400, pendingToken);
+  } finally {
+    sockets.forEach(socket => socket.disconnect());
+  }
   let limited = false;
   for (let i = 0; i < 30; i++) {
     try { await redeem(toRevoke.code, 400); }
@@ -145,7 +224,7 @@ async function verifyWindowsHelper({ request, json, shop, session, post, pool, p
     }
   }
   assert.equal(limited, true);
-  console.log("Windows helper passed: authenticated generation, expiry, atomic single-use redemption, rate limiting, shop isolation, renew/revoke, fake color print, duplicate protection, unknown outcomes and cleanup.");
+  console.log("Windows helper passed: code expiry and rate limiting, authenticated socket isolation, website/helper revocation, A–B–A switching, lost redemption recovery, fake printing and uncertain attempt protection.");
 }
 
 module.exports = { verifyWindowsHelper };

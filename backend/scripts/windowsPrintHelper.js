@@ -19,7 +19,7 @@ async function removeTemporaryPdf(file) {
   }
 }
 
-async function submit(response, instructions, { root, printers, printPdf, maySubmit, onCleanupFailure }) {
+async function submit(response, instructions, { root, printers, printPdf, maySubmit, authorizeSubmission, onCleanupFailure }) {
   let attempted = false;
   let directory;
   let file;
@@ -46,6 +46,7 @@ async function submit(response, instructions, { root, printers, printPdf, maySub
     file = path.join(directory, "document.pdf");
     await fs.writeFile(file, bytes, { flag: "wx", mode: 0o600 });
     if (!maySubmit()) return "NOT_SUBMITTED";
+    if (authorizeSubmission && (!await authorizeSubmission() || !maySubmit())) return "NOT_SUBMITTED";
 
     attempted = true;
     await printPdf(file, printer, { copies, pages: pageRange === "all" ? undefined : pageRange,
@@ -82,12 +83,14 @@ async function run({ origin, root, shopSlug, token, stop, getAvailablePrinters, 
     body: JSON.stringify({ shopSlug, ...payload }),
   });
   let status;
+  let interrupted = false;
   const reportStatus = (state, message, printers = []) => {
     const key = JSON.stringify([state, message, printers]);
     if (status !== key) report(state, message, printers);
     status = key;
   };
   while (!stop.aborted) {
+    if (interrupted) reportStatus("reconnecting", "Reconnecting to PrintSafe…");
     let discoveryFailed = false;
     const queues = await getAvailablePrinters().catch(() => { discoveryFailed = true; return []; });
     const printers = [...new Set(queues.map(printer => printer.name))]
@@ -100,16 +103,20 @@ async function run({ origin, root, shopSlug, token, stop, getAvailablePrinters, 
       const encoded = response.headers.get("x-printsafe-dispatch");
       if (!encoded) {
         await response.body?.cancel();
-        if (response.status === 401) {
-          reportStatus("revoked", "Pairing expired or was disconnected. Generate a new pairing code.");
+        const reason = response.headers.get("x-printsafe-pairing");
+        if (response.status === 401 && ["expired", "revoked"].includes(reason)) {
+          reportStatus("revoked", reason === "expired"
+            ? "Pairing expired. Generate a new pairing code." : "Account disconnected. Generate a new pairing code.");
           return;
         }
-        if (response.status === 204) reportStatus("connected",
+        interrupted = response.status !== 204;
+        if (!interrupted) reportStatus("connected",
           discoveryFailed ? "Connected. Windows printer discovery failed."
             : printers.length ? "Connected. Ready for print requests." : "Connected. No supported printer detected.", printers);
         else if (response.status === 403) reportStatus("offline", "Direct printing is disabled on the website.");
         else reportStatus("offline", "PrintSafe is temporarily unavailable. Reconnecting…");
       } else {
+        interrupted = false;
         let instructions;
         try { instructions = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")); } catch { /* No valid dispatch. */ }
         if (!isValidUuid(instructions?.id)) {
@@ -122,6 +129,11 @@ async function run({ origin, root, shopSlug, token, stop, getAvailablePrinters, 
               instructions.submitMs > 0 && instructions.submitMs <= 15000 &&
               Date.now() - started < instructions.submitMs &&
               performance.now() - monotonicStart < instructions.submitMs,
+            authorizeSubmission: async () => {
+              const check = await post("/attempts/" + instructions.id, { state: "AUTHORIZE" });
+              await check.body?.cancel();
+              return check.status === 204;
+            },
             onCleanupFailure,
           });
           const recorded = await post("/attempts/" + instructions.id, { state: submitted });
@@ -134,6 +146,8 @@ async function run({ origin, root, shopSlug, token, stop, getAvailablePrinters, 
         }
       }
     } catch {
+      if (stop.aborted) return;
+      interrupted = true;
       reportStatus("offline", "Network disconnected. Reconnecting… Check any uncertain print in PrintSafe.");
     }
     await waitForPoll(10000, undefined, { signal: stop }).catch(error => {
@@ -142,4 +156,22 @@ async function run({ origin, root, shopSlug, token, stop, getAvailablePrinters, 
   }
 }
 
-module.exports = { submit, getOrigin, run };
+async function revokeUntilConfirmed({ request, stop, report, wait = delay }) {
+  while (!stop.aborted) {
+    try {
+      const response = await request();
+      await response.body?.cancel();
+      if (response.status === 204) return true;
+    } catch {
+      // A lost response cannot confirm a revocation. Retry the same credential.
+    }
+    if (stop.aborted) return false;
+    report();
+    await wait(10000, undefined, { signal: stop }).catch(error => {
+      if (error.name !== "AbortError") throw error;
+    });
+  }
+  return false;
+}
+
+module.exports = { submit, getOrigin, run, revokeUntilConfirmed };

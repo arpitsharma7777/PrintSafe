@@ -8,6 +8,8 @@ const logger = require("../utils/logger");
 let io = null;
 
 const buildShopRoom = (shopId) => `shop:${shopId}`;
+const helperRoom = (operator) => `helper:${operator.shop_id}:${operator.id}`;
+const notifyHelperChanged = (operator) => io?.to(helperRoom(operator)).emit("helper:changed");
 const revocationRoom = digest => `operator-session:${digest}`;
 const disconnectRevokedSession = digest => io?.in(revocationRoom(digest)).disconnectSockets(true);
 
@@ -169,6 +171,7 @@ const initSocket = (httpServer, deps = {}) => {
       if (!await checkSession()) return;
       const room = buildShopRoom(shopId);
       socket.join(room);
+      socket.join(helperRoom(operator));
       socket.emit("shop:joined", { shopId, room });
       logger.info(
         { socketId: socket.id, room, shopId, operatorId: operator?.id },
@@ -245,4 +248,5 @@ module.exports = {
   extractToken,
   verifySocketToken,
   disconnectRevokedSession,
+  notifyHelperChanged,
 };

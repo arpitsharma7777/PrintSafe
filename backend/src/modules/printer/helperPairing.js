@@ -5,6 +5,7 @@ const { digest, isKey } = require("./windowsHelperProtocol");
 
 const invalidCode = () => new AppError("This pairing code is invalid, expired, or already used. Generate a new code in PrintSafe.", 400);
 const hashCode = code => createHash("sha256").update(code).digest("hex");
+const isCode = code => typeof code === "string" && code.length === 22 && /^[A-Za-z0-9_-]+$/.test(code);
 
 async function createCode(operator) {
   const code = randomBytes(16).toString("base64url");
@@ -21,7 +22,7 @@ async function createCode(operator) {
 }
 
 async function redeemCode(code, token) {
-  if (typeof code !== "string" || code.length !== 22 || !/^[A-Za-z0-9_-]+$/.test(code) || !isKey(token)) {
+  if (!isCode(code) || !isKey(token)) {
     throw invalidCode();
   }
   // Deletion and credential binding are one atomic statement. A racing request cannot reuse the ticket.
@@ -31,15 +32,15 @@ async function redeemCode(code, token) {
        WHERE c.code_digest = $1 AND c.expires_at > clock_timestamp()
          AND o.id = c.operator_id AND o.shop_id = c.shop_id AND o.is_active
          AND s.id = c.shop_id AND s.is_active
-       RETURNING c.operator_id, s.slug, s.name
+       RETURNING c.operator_id AS id, c.shop_id, s.slug, s.name
      ), device AS (
        INSERT INTO windows_print_helpers (operator_id, pairing_digest, expires_at)
-       SELECT operator_id, $2, clock_timestamp() + interval '30 days' FROM ticket
+       SELECT id, $2, clock_timestamp() + interval '30 days' FROM ticket
        ON CONFLICT (operator_id) DO UPDATE SET pairing_digest = EXCLUDED.pairing_digest,
          expires_at = EXCLUDED.expires_at, last_seen = NULL, printers = '[]'
        RETURNING operator_id
      )
-     SELECT slug, name FROM ticket JOIN device USING (operator_id)`, [hashCode(code), digest(token)]);
+     SELECT id, shop_id, slug, name FROM ticket JOIN device ON device.operator_id = ticket.id`, [hashCode(code), digest(token)]);
   if (!shop) throw invalidCode();
   return shop;
 }
@@ -59,4 +60,31 @@ async function revokePairing(operatorId) {
   }
 }
 
-module.exports = { createCode, redeemCode, revokePairing };
+async function cancelPendingPairing(code, token) {
+  if (!isCode(code) || !isKey(token)) throw invalidCode();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // Match redemption's lock order. If redemption is racing, remove either the unused code
+    // or the device created by that request, before confirming the disconnect.
+    await client.query("DELETE FROM windows_print_pairing_codes WHERE code_digest=$1", [hashCode(code)]);
+    const operator = await revokeCredential(token, client);
+    await client.query("COMMIT");
+    return operator;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function revokeCredential(token, db = pool) {
+  if (!isKey(token)) throw new AppError("Windows helper pairing required.", 401);
+  const { rows: [operator] } = await db.query(
+    `DELETE FROM windows_print_helpers h USING operators o
+     WHERE h.pairing_digest=$1 AND o.id=h.operator_id RETURNING o.id, o.shop_id`, [digest(token)]);
+  return operator;
+}
+
+module.exports = { createCode, redeemCode, revokePairing, revokeCredential, cancelPendingPairing };
