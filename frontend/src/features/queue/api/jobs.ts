@@ -1,6 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { apiClient } from "../../../lib/apiClient";
 import { useAuthStore } from "../../../store/authStore";
+import { useSocket } from "../../../sockets/socketContext";
 import { normalizeJob } from "../../../lib/normalizeJob";
 import type { ApiResponse, Job, RawJob } from "../../../types";
 
@@ -123,12 +125,27 @@ export const helperStatusKey = (operatorId?: string) => ["windows-print-helper",
 export const helperPrinterKey = (operatorId?: string) => "printsafe:helper-printer:" + operatorId;
 export function useWindowsHelper(enabled: boolean) {
   const operatorId = useAuthStore(state => state.session?.operator.id);
+  const { socket, status } = useSocket();
+  const cache = useQueryClient();
+  useEffect(() => {
+    if (!enabled || !operatorId || !socket) return;
+    const refresh = () => void cache.invalidateQueries({ queryKey: helperStatusKey(operatorId) });
+    socket.on("helper:changed", refresh);
+    socket.on("connect", refresh);
+    return () => {
+      socket.off("helper:changed", refresh);
+      socket.off("connect", refresh);
+    };
+  }, [cache, enabled, operatorId, socket]);
   return useQuery({
     queryKey: helperStatusKey(operatorId),
     enabled: enabled && !!operatorId,
     queryFn: async ({ signal }) => (await apiClient.get<ApiResponse<{ online: boolean; paired: boolean; printers: string[] }>>(
       helperPath, { signal })).data.data,
-    refetchInterval: enabled ? 10000 : false,
+    // A silent helper sends no disconnect event on a network loss. Keep a
+    // reconciliation poll even when website socket events are available.
+    refetchInterval: query => !enabled ? false : status !== "connected" ? 10000
+      : query.state.data?.online ? 15000 : 30000,
     retry: false,
   });
 }

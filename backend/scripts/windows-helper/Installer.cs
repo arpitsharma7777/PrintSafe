@@ -11,7 +11,7 @@ using Microsoft.Win32;
 internal static class Installer
 {
     private const string Title = "PrintSafe Helper";
-    private const string Version = "1.0.0";
+    private const string Version = "1.1.0";
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PrintSafeHelper";
     private static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PrintSafeHelper");
@@ -148,6 +148,8 @@ internal static class Installer
             Extract(target);
             int gui = RunCheck(target, "PrintSafeHelper.exe", "--verify-gui " + Quote(target));
             if (gui != 0) return 10 + gui;
+            int restart = RunCheck(target, "PrintSafeHelper.exe", "--verify-restart " + Quote(target));
+            if (restart != 0) return 30 + restart;
             int worker = RunCheck(target, "node.exe", @"backend\scripts\windows-helper\worker.js --check-install");
             return worker == 0 ? 0 : 20 + worker;
         }

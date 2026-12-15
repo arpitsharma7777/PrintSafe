@@ -3,7 +3,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { promisify } = require("node:util");
 const readline = require("node:readline");
-const { run, getOrigin } = require("../windowsPrintHelper");
+const { run, getOrigin, revokeUntilConfirmed } = require("../windowsPrintHelper");
 const { isKey, supportedPrinter } = require("../../src/modules/printer/windowsHelperProtocol");
 
 const origin = getOrigin("https://printsafe-37hd.onrender.com");
@@ -32,22 +32,37 @@ async function sendRequest(route, token, body) {
 async function execute(input, stop) {
   const { action, token, code, slug } = input;
   if (!isKey(token)) throw Error();
+  async function disconnect(pairingCode) {
+    let waiting = false;
+    return revokeUntilConfirmed({
+      stop,
+      request: () => sendRequest("/disconnect", token, pairingCode ? { pairingCode } : { shopSlug: slug }),
+      report: () => {
+        if (!waiting) send("disconnect-pending", "Disconnect pending. PrintSafe has not confirmed revocation. Retrying when reachable…", { printers: [] });
+        waiting = true;
+      },
+    });
+  }
   if (action === "pair") {
-    const response = await sendRequest("/redeem", token, { code });
+    let response = await sendRequest("/identity", token, {});
+    // With the same protected credential, recover a successful redemption even if its
+    // response was lost. This does not redeem the single-use code again.
+    if (response.status === 401 && !stop.aborted) {
+      await response.body?.cancel();
+      response = await sendRequest("/redeem", token, { code });
+    }
     const { data } = await response.json().catch(() => ({}));
     if (response.ok && typeof data?.slug === "string" && typeof data?.name === "string") {
       send("paired", "Pairing complete.", { slug: data.slug, name: data.name });
+    } else if (response.status === 400 && await disconnect(code)) {
+      send("revoked", "Invalid, expired, or used code. Generate a new code in PrintSafe.");
     } else {
-      send("failed", response.status === 400 ? "Invalid, expired, or used code. Generate a new code in PrintSafe."
-        : response.status === 429 ? "Too many pairing attempts. Wait a minute and try again."
+      send("failed", response.status === 429 ? "Too many pairing attempts. Wait a minute and try again."
         : response.status === 403 ? "Direct printing is disabled on the PrintSafe website."
         : "PrintSafe is unavailable. Try again after checking your network.");
     }
   } else if (action === "disconnect") {
-    const response = await sendRequest("/disconnect", token, { shopSlug: slug });
-    await response.body?.cancel();
-    if (response.ok || response.status === 401) send("revoked", "Disconnected. Generate a new code to reconnect.");
-    else send("failed", "Could not disconnect online. Try again or disconnect from PrintSafe Settings.");
+    if (await disconnect(code)) send("revoked", "Account disconnected. Generate a new code to reconnect.");
   } else if (action === "run") {
     const driver = require("pdf-to-printer");
     await run({
@@ -79,7 +94,7 @@ async function main() {
     }
     started = true;
     Promise.resolve().then(() => execute(JSON.parse(line), stop.signal)).catch(() =>
-      send("failed", "Connection failed. Check your internet connection and try again.")
+      send("failed", "PrintSafe did not confirm the request. Check your connection and try again.")
     ).finally(() => input.close());
   });
 }

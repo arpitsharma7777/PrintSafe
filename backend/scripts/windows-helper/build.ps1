@@ -106,7 +106,7 @@ console.log(JSON.stringify(packages));
     Copy-Item -LiteralPath $setup -Destination $out -Force
     $hash = Get-FileHash -LiteralPath (Join-Path $out 'PrintSafe-Helper-Setup.exe') -Algorithm SHA256
     ($hash.Hash.ToLowerInvariant() + '  PrintSafe-Helper-Setup.exe') | Set-Content -LiteralPath (Join-Path $out 'PrintSafe-Helper-Setup.exe.sha256') -Encoding ASCII
-    'Installer self-test EXIT=0 (WinForms launch, pairing input, DPAPI and printer discovery)'
+    'Installer self-test EXIT=0 (WinForms launch, pairing input, DPAPI restart recovery and printer discovery)'
     $hash
 } finally {
     $resolved = (Resolve-Path -LiteralPath $stage).ProviderPath
