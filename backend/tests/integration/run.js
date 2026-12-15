@@ -54,7 +54,10 @@ function execute(file, args, options, operation, timeout = 90_000) {
       const diagnostic = operation === "Synthetic cloud verification"
         ? stdout.match(/^Cloud check: [a-z ]{1,60} \([A-Z0-9_]{1,40}\)(?: HTTP \d{3} expected \d{3})? line \d{1,4}(?: source [\w.-]+:\d{1,6})?\r?$/m)?.[0]
         : undefined;
-      reject(new CommandFailure(`${operation} failed (${failure || outcome})${diagnostic ? ". " + diagnostic : ""}`));
+      const guiDiagnostic = operation === "Synthetic cloud verification" && args.includes("--windows-helper-gui")
+        ? stdout.match(/^GUI check failed: [\w .:()'-]{1,140}\r?$/m)?.[0]
+        : undefined;
+      reject(new CommandFailure(`${operation} failed (${failure || outcome})${diagnostic ? ". " + diagnostic : ""}${guiDiagnostic ? ". " + guiDiagnostic : ""}`));
     });
   });
 }
@@ -268,7 +271,7 @@ async function runIntegration(signal, { source = process.env, exec = execute, lo
           NODE_EXTRA_CA_CERTS: path.join(directory, "fixture-ca.pem"),
           JWT_SECRET: randomBytes(32).toString("hex"),
         },
-      }, "Synthetic cloud verification", 90_000));
+      }, "Synthetic cloud verification", cloud === "windows-helper-gui" ? 180_000 : 90_000));
       signal.throwIfAborted();
     }
     if (auth || uploadLifecycle || registration) {
@@ -331,9 +334,10 @@ if (require.main === module) {
     if (args.length === 1 && args[0] === "--cloud") return runIntegration(signal, { cloud: true });
     if (args.length === 1 && args[0] === "--browser-print") return runIntegration(signal, { cloud: "browser-print" });
     if (args.length === 1 && args[0] === "--windows-print-helper") return runIntegration(signal, { cloud: "windows-print-helper" });
+    if (args.length === 1 && args[0] === "--windows-helper-gui") return runIntegration(signal, { cloud: "windows-helper-gui" });
     if (args.length === 1 && args[0] === "--registration-otp") return runIntegration(signal, { cloud: "registration-otp" });
     if (args.length === 1 && args[0] === "--upload-lifecycle") return runIntegration(signal, { uploadLifecycle: true });
-    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --registration | --upload-lifecycle | --cloud | --browser-print | --windows-print-helper | --registration-otp | --recover <absolute-recovery-directory>]");
+    assert.ok(args.length === 2 && args[0] === "--recover", "Usage: node run.js [--auth | --registration | --upload-lifecycle | --cloud | --browser-print | --windows-print-helper | --windows-helper-gui | --registration-otp | --recover <absolute-recovery-directory>]");
     signal.throwIfAborted();
     await recover(args[1]);
     signal.throwIfAborted();

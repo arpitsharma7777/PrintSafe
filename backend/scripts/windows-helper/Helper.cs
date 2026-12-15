@@ -129,7 +129,7 @@ public sealed class WorkerMessage
 
 internal sealed class Setup : Form
 {
-    private readonly string credential = Path.Combine(Helper.Home, "device.dat");
+    private readonly string credential;
     private readonly TextBox code = new TextBox { Width = 360, MaxLength = 64, AccessibleName = "Pairing code" };
     private readonly Button paste = new Button { Text = "Paste Code", AutoSize = true };
     private readonly Button connect = new Button { Text = "Connect Account", AutoSize = true, Enabled = false };
@@ -145,9 +145,10 @@ internal sealed class Setup : Form
     private bool quitting, disconnecting;
     private string workerAction;
 
-    internal Setup(EventWaitHandle show, bool verify)
+    internal Setup(EventWaitHandle show, bool verify, string credentialPath = null)
     {
         this.verify = verify;
+        credential = credentialPath ?? Path.Combine(Helper.Home, "device.dat");
         Text = "PrintSafe Helper";
         Icon = SystemIcons.Application;
         StartPosition = FormStartPosition.CenterScreen;
@@ -271,7 +272,7 @@ internal sealed class Setup : Form
         };
         foreach (string key in new[] { "NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED" })
             start.EnvironmentVariables.Remove(key);
-        var child = new Process { StartInfo = start, EnableRaisingEvents = true };
+        var child = new Process { StartInfo = start };
         worker = child;
         status.Text = action == "disconnect" ? "Disconnecting account…" :
             action == "run" ? "Reconnecting to PrintSafe…" : "Connecting to PrintSafe…";
@@ -285,24 +286,32 @@ internal sealed class Setup : Form
             child.WaitForExit();
             OnUi(delegate { if (worker == child) WorkerExited(); });
         };
+        bool started = false;
         try
         {
             child.Start();
+            started = true;
             child.BeginOutputReadLine();
             child.BeginErrorReadLine();
             Write(child, new JavaScriptSerializer().Serialize(new { action, token = identity.token, code = ticket, slug = identity.slug }));
         }
         catch
         {
-            RequestStop();
-            if (worker == child)
+            if (started) CloseWorkerInput(child);
+            else
             {
-                // If Start itself failed there is no child to wait for.
-                try { var unused = child.Id; }
-                catch (InvalidOperationException) { worker = null; child.Dispose(); disconnecting = false; }
-                status.Text = "Could not start the helper. Reinstall PrintSafe Helper.";
-                RefreshControls();
+                worker = null;
+                child.Dispose();
+                disconnecting = false;
             }
+            status.Text = "Could not start the helper. Reinstall PrintSafe Helper.";
+            RefreshControls();
+        }
+        finally
+        {
+            // A short-lived child can exit before its redirected readers start.
+            // Register exit notifications only after the readers are attached.
+            if (started) child.EnableRaisingEvents = true;
         }
     }
 
@@ -351,7 +360,18 @@ internal sealed class Setup : Form
     }
     private void RequestStop()
     {
-        try { if (worker != null && !worker.HasExited) Write(worker, "stop"); }
+        var child = worker;
+        if (child == null) return;
+        try { if (!child.HasExited) Write(child, "stop"); }
+        catch (InvalidOperationException) { }
+        catch (IOException) { }
+        finally { CloseWorkerInput(child); }
+    }
+    private static void CloseWorkerInput(Process child)
+    {
+        // EOF also stops the worker if writing the stop line failed. The worker
+        // drains any in-progress submission before returning from its main action.
+        try { child.StandardInput.BaseStream.Dispose(); }
         catch (InvalidOperationException) { }
         catch (IOException) { }
     }
@@ -362,6 +382,7 @@ internal sealed class Setup : Form
     }
     private void WorkerExited()
     {
+        CloseWorkerInput(worker);
         worker.Dispose();
         worker = null;
         if (quitting) { Close(); return; }
@@ -383,6 +404,7 @@ internal sealed class Setup : Form
     {
         if (disposing)
         {
+            if (worker != null) RequestStop();
             if (activation != null) activation.Dispose();
             if (tray != null) tray.Dispose();
         }

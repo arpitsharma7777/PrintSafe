@@ -8,7 +8,7 @@ import { useAuthStore } from "../../../store/authStore";
 import type { ApiResponse } from "../../../types";
 import { helperPath, helperPrinterKey, helperStatusKey, useWindowsHelper } from "../api/jobs";
 
-const installer = "https://github.com/arpitsharma7777/PrintSafe/releases/download/windows-helper-v1.1.0/PrintSafe-Helper-Setup.exe";
+const installer = "https://github.com/arpitsharma7777/PrintSafe/releases/download/windows-helper-v1.1.1/PrintSafe-Helper-Setup.exe";
 type Ticket = { code: string; validForSeconds: number };
 
 export function WindowsHelperSetup() {

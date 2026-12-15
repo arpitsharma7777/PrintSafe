@@ -1,4 +1,4 @@
-# PrintSafe Helper 1.1.0
+# PrintSafe Helper 1.1.1
 
 Windows x64 installer for direct printing from the PrintSafe PDF Preview Dialog on https://printsafe-37hd.onrender.com.
 
@@ -6,7 +6,9 @@ Windows x64 installer for direct printing from the PrintSafe PDF Preview Dialog 
 2. Choose **Generate Pairing Code** and **Copy Code** in PrintSafe. In the helper, click **Paste Code**, then **Connect Account**. The code expires after five minutes and can be used once.
 3. Open the uploaded PDF's preview in PrintSafe, choose a detected printer and settings, then click **Print**. Confirm printing only after checking the paper output.
 
-Upgrade in place by quitting the old helper from the Windows notification area and running the 1.1.0 installer. Your valid pairing is kept.
+Upgrade in place by quitting the old helper from the Windows notification area and running the 1.1.1 installer. Your valid pairing is kept.
+
+Disconnect Account now closes the worker's input pipe, waits for any current submission, and then revokes the pairing. The pairing controls return after PrintSafe confirms revocation.
 
 To switch shops, disconnect the current account in the helper or on the Printers page. Wait for confirmation, sign in to the other shop on PrintSafe, and paste its new pairing code into the same helper. A disconnect requested while offline stays pending and resumes when PrintSafe can be reached.
 
