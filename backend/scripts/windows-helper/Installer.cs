@@ -11,7 +11,7 @@ using Microsoft.Win32;
 internal static class Installer
 {
     private const string Title = "PrintSafe Helper";
-    private const string Version = "1.1.0";
+    private const string Version = "1.1.1";
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PrintSafeHelper";
     private static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PrintSafeHelper");

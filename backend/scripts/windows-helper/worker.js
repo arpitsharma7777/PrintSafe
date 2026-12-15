@@ -83,9 +83,16 @@ async function main() {
     console.log("Windows printers discovered:", (await discover()).filter(p => supportedPrinter(p.name)).length);
     return;
   }
-  const input = readline.createInterface({ input: process.stdin });
+  const stdin = process.stdin;
+  const input = readline.createInterface({ input: stdin });
   const stop = new AbortController();
-  input.on("close", () => { stop.abort(); process.stdin.pause(); });
+  input.once("close", () => {
+    stop.abort();
+    // Closing readline stops line processing. A paused Windows pipe can still
+    // keep Node alive until its handle is destroyed or the parent sends EOF.
+    stdin.destroy();
+  });
+  input.on("error", () => input.close());
   let started = false;
   input.on("line", line => {
     if (started) {

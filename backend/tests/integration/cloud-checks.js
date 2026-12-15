@@ -24,7 +24,8 @@ process.on("uncaughtExceptionMonitor", reportFailure);
 
 async function main() {
   const registrationOtp = process.argv[2] === "--registration-otp" ? require("./registration-otp-checks") : undefined;
-  const directPrint = process.argv[2] === "--windows-print-helper";
+  const helperGui = process.argv[2] === "--windows-helper-gui";
+  const directPrint = process.argv[2] === "--windows-print-helper" || helperGui;
   const browserPrint = process.argv[2] === "--browser-print" || Boolean(registrationOtp) || directPrint;
   await identifyTempDirectory(process.cwd());
   const pg = new URL(process.env.DATABASE_URL);
@@ -172,10 +173,14 @@ async function main() {
     const readyAt = (id) => pool.query("UPDATE document_objects SET due_at=clock_timestamp()-interval '1 second' WHERE session_id=$1", [id]);
 
     if (directPrint) {
-      stage = "direct Windows printing with a fake printer";
+      stage = helperGui ? "windows helper gui and bundled pipe" : "direct Windows printing with a fake printer";
       denyBucket = false;
       await reconcile();
       await request("/api/health", 200);
+      if (helperGui) {
+        await require("./windows-helper-gui-checks").verifyWindowsHelperGui({ request, json, shop, base });
+        return;
+      }
       const { verifyWindowsHelper } = require("./windows-helper-checks");
       await verifyWindowsHelper({ request, json, shop, session, post, pool, pdf, lookup, base });
       return;
